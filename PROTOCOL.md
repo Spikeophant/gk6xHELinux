@@ -326,14 +326,16 @@ state outside our captures.
 
 ### Key assignment writes
 
-The one-key 0a form is confirmed live. The other two are vendor code only.
+The one-key 0a and one-key Fn forms are confirmed live. The whole-layer form is
+vendor code only.
 
 - One key: 0a layer slot 00 00 01 bank, byte 7 checksum, four assignment bytes
   at 8 to 11 (setKeyConfigSimple). The caller can clear byte 5. Its meaning is
   not named.
 - Whole layer: 0a layer ff page length last bank, byte 7 checksum, 56 bytes per
   page (_setKeyConfig).
-- One Fn key: 10 os profile slot, byte 7 checksum, assignment at 8 to 11.
+- One Fn key: 10 os profile slot, byte 7 checksum, assignment at 8 to 11
+  (setFnKeyConfigSimple). OS 0 is Windows, 1 Mac, 2 iOS, 3 Android.
 
 Assignments use the same four bytes as the 8a and 90 reads. In the after-replug
 capture all four layers hold the same 74 entries, equal to the vendor default,
@@ -346,6 +348,10 @@ writes read back exactly, with no change on any other layer or Fn map. A full
 snapshot afterwards matched the one from before in all 96 groups. The owner then
 ran key-set on layer 0 and confirmed that Caps Lock sends Esc and the knob press
 plays and pauses, so slot 92 is the knob press.
+
+Fn result on 2026-12-24: fn-test set Fn+A in the Mac map to Esc and cleared it.
+The owner reported a pass, which means both writes read back exactly with no change
+on any layer or in the Windows map. Fn combos in use have not been written yet.
 
 ### Switch stability
 
@@ -365,7 +371,9 @@ mechanical switches itself. What the stored type changes is unknown.
 Two setters are relevant. Only debounce has been sent. Debounce is 06 value with the
 byte 7 checksum. The vendor gives several mechanical-only models a default of
 10 and lists none for this one, which hides the control in its app. A related
-board limits the control to 1–10. The unit is unconfirmed. Switch type is 65 fc
+board limits the control to 1–10. In the v4 index every one of the 389 device
+entries that has a debounce value has 10. No larger value has been tried, so
+whether this firmware clamps, rejects or misreads one is unknown. The unit is unconfirmed. Switch type is 65 fc
 01 page last with the byte 7 checksum and 56 data bytes per page, one byte per
 matrix slot. Its effect on calibration, which cannot be backed up, is unknown.
 

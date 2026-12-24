@@ -1,6 +1,6 @@
 //! Key names, assignable actions and the offline remap preview.
 use crate::decode::{binding, position, slot};
-use crate::layout::BASE;
+use crate::layout::{BASE, MAC, WIN};
 use crate::snapshot::Snapshot;
 use crate::{Page, Result};
 use std::fmt::Write;
@@ -21,6 +21,19 @@ pub fn actions() -> impl Iterator<Item = u32> {
     let plain = (4..=82).chain([101]).chain(104..=115).chain(224..=231);
     let media = MEDIA.iter().map(|n| 0x0300_0000 | n << 8);
     std::iter::once(0).chain(plain.map(|n: u32| n << 8)).chain(media)
+}
+
+/// Win lock, battery check, power save, brightness, speed and cycle color.
+/// All sit in this board's factory Fn maps. Wireless, mode switches and codes
+/// without a known meaning are left out.
+const FN_ONLY: [u32; 8] = [
+    0x0a03_0000, 0x0a08_0000, 0x0a0c_0000, 0x0d02_0100, 0x0d02_0200, 0x0d03_0100, 0x0d03_0200,
+    0x0d05_0100,
+];
+
+/// What may go on any Fn combo.
+pub fn fn_actions() -> impl Iterator<Item = u32> {
+    actions().chain(FN_ONLY)
 }
 
 pub fn is_target(i: usize) -> bool {
@@ -72,19 +85,47 @@ pub fn action(name: &str) -> Result<u32> {
         .ok_or_else(|| Error::other(format!("No action called {name}")))
 }
 
+fn factory_fn(os: u8) -> Result<&'static [u32; 128]> {
+    match os {
+        FN_WIN => Ok(&WIN),
+        FN_MAC => Ok(&MAC),
+        _ => Err(Error::other("Only the Windows and Mac Fn maps may be written")),
+    }
+}
+
 /// KEY=ACTION. For the = key itself, write equal.
-fn parse_change(text: &str) -> Result<(usize, u32)> {
+fn parse_change(text: &str, action: &impl Fn(usize, &str) -> Result<u32>) -> Result<(usize, u32)> {
     let (key, value) = text
         .split_once('=')
         .ok_or_else(|| Error::other(format!("Expected KEY=ACTION, got {text}")))?;
-    Ok((target(key)?, action(value)?))
+    let i = target(key)?;
+    Ok((i, action(i, value)?))
 }
 
 /// At least one change, and no key twice.
 pub fn parse_changes(args: &[String]) -> Result<Vec<(usize, u32)>> {
+    parse_with(args, |_, name| action(name))
+}
+
+/// The same for an Fn map. A key also takes the name of its own factory combo.
+pub fn parse_fn_changes(os: u8, args: &[String]) -> Result<Vec<(usize, u32)>> {
+    let factory = factory_fn(os)?;
+    parse_with(args, |i, name| {
+        let wanted = normal(name);
+        fn_actions()
+            .chain([factory[i]])
+            .find(|&v| normal(&binding(v)) == wanted)
+            .ok_or_else(|| Error::other(format!("No Fn action called {name}")))
+    })
+}
+
+fn parse_with(
+    args: &[String],
+    action: impl Fn(usize, &str) -> Result<u32>,
+) -> Result<Vec<(usize, u32)>> {
     let mut changes: Vec<(usize, u32)> = vec![];
     for text in args {
-        let (i, value) = parse_change(text)?;
+        let (i, value) = parse_change(text, &action)?;
         if changes.iter().any(|c| c.0 == i) {
             return Err(Error::other(format!("{} is listed twice", position(i))));
         }
@@ -98,7 +139,15 @@ pub fn parse_changes(args: &[String]) -> Result<Vec<(usize, u32)>> {
 
 /// The key-set command for these changes, quoted for fish and bash.
 pub fn command(changes: &[(usize, u32)]) -> String {
-    let mut out = String::from("target/debug/gk68 key-set");
+    command_line("key-set", changes)
+}
+
+pub fn fn_command(os: u8, changes: &[(usize, u32)]) -> String {
+    command_line(if os == FN_MAC { "fn-set --mac" } else { "fn-set" }, changes)
+}
+
+fn command_line(name: &str, changes: &[(usize, u32)]) -> String {
+    let mut out = format!("target/debug/gk68 {name}");
     for &(i, value) in changes {
         // The = key needs its name, because = separates key and action.
         let key = position(i);
@@ -134,6 +183,33 @@ impl KeyFrame {
         }
         let mut out: Page = [0; 64];
         out[..6].copy_from_slice(&[0x0a, layer, i as u8, 0, 0, 1]);
+        out[7] = !out[..7].iter().fold(0u8, |sum, &b| sum.wrapping_add(b));
+        out[8..12].copy_from_slice(&value.to_be_bytes());
+        Ok(Self(out))
+    }
+
+    pub fn bytes(&self) -> &[u8; 64] {
+        &self.0
+    }
+}
+
+/// Fn maps by the number used on the wire.
+pub const FN_WIN: u8 = 0;
+pub const FN_MAC: u8 = 1;
+
+/// A one-combo 10 request. The private field makes `new` the only source.
+pub struct FnFrame([u8; 64]);
+
+impl FnFrame {
+    /// An action, or what the vendor map has on this key, so it can go back.
+    pub fn new(os: u8, i: usize, value: u32) -> Result<Self> {
+        let factory = factory_fn(os)?;
+        if !is_target(i) || (value != factory[i] && !fn_actions().any(|v| v == value)) {
+            return Err(Error::other("Fn combo or action not allowed"));
+        }
+        let mut out: Page = [0; 64];
+        // Byte 2 is the profile. Reads of these maps use 0 as well.
+        out[..4].copy_from_slice(&[0x10, os, 0, i as u8]);
         out[7] = !out[..7].iter().fold(0u8, |sum, &b| sum.wrapping_add(b));
         out[8..12].copy_from_slice(&value.to_be_bytes());
         Ok(Self(out))
@@ -241,6 +317,32 @@ mod tests {
     }
 
     #[test]
+    fn fn_frames_are_limited() {
+        let f = FnFrame::new(FN_MAC, 9, 0x2900).unwrap();
+        assert_eq!(f.bytes()[..12], [0x10, 1, 0, 9, 0, 0, 0, 0xe5, 0, 0, 0x29, 0]);
+        assert!(f.bytes()[12..].iter().all(|&b| b == 0));
+        for i in (0..128).filter(|&i| is_target(i)) {
+            // Every factory combo can go back, but only onto its own key.
+            assert!(FnFrame::new(FN_WIN, i, WIN[i]).is_ok() && FnFrame::new(FN_MAC, i, MAC[i]).is_ok());
+        }
+        // Fn+Z may hold wireless pairing again, but no other key may get it.
+        assert!(FnFrame::new(FN_WIN, 16, 0x0e00_0000).is_ok());
+        for (os, i, value) in [
+            (2, 9, 0x2900),
+            (0, 9, 0x0e00_0000),
+            (0, 9, 0x0a02_0000),
+            (0, 9, 0x0a05_0100),
+            (0, 9, 0x0d01_0400),
+            (0, 81, 0x2900),
+            (0, 65, 0x2900),
+            (0, 85, 0x2900),
+            (0, 200, 0x2900),
+        ] {
+            assert!(FnFrame::new(os, i, value).is_err(), "{os} {i} {value:x}");
+        }
+    }
+
+    #[test]
     fn command_reads_back_as_the_same_changes() {
         for i in (0..128).filter(|&i| is_target(i)) {
             for value in actions() {
@@ -251,6 +353,30 @@ mod tests {
                 assert_eq!(parse_changes(&[arg.into()]).unwrap(), [(i, value)], "{arg}");
             }
         }
+    }
+
+    #[test]
+    fn fn_commands_read_back_too() {
+        let mut names = std::collections::HashSet::new();
+        assert!(fn_actions().all(|v| names.insert(normal(&binding(v)))));
+        for (os, factory) in [(FN_WIN, &WIN), (FN_MAC, &MAC)] {
+            for i in (0..128).filter(|&i| is_target(i)) {
+                for value in fn_actions().chain([factory[i]]) {
+                    let text = fn_command(os, &[(i, value)]);
+                    let start = if os == FN_MAC { "fn-set --mac" } else { "fn-set" };
+                    let arg = text.strip_prefix(&format!("target/debug/gk68 {start} \"")).unwrap();
+                    let arg = arg.strip_suffix('"').unwrap();
+                    assert!(!arg.contains(['"', '$', '\\', '`', '!']), "{arg}");
+                    assert_eq!(parse_fn_changes(os, &[arg.into()]).unwrap(), [(i, value)], "{arg}");
+                    assert!(FnFrame::new(os, i, value).is_ok());
+                }
+            }
+        }
+        for bad in ["a=bluetooth1", "a=macmode", "enter=a", "fn=a", "a=reset"] {
+            assert!(parse_fn_changes(FN_WIN, &[bad.into()]).is_err(), "{bad}");
+        }
+        // Lighting keys belong on Fn combos only.
+        assert!(parse_changes(&["a=brightness+".into()]).is_err());
     }
 
     #[test]

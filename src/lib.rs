@@ -153,6 +153,10 @@ impl live::Port for Device {
     fn write_key(&mut self, frame: &keymap::KeyFrame) -> Result<()> {
         self.send(frame.bytes())
     }
+
+    fn write_fn(&mut self, frame: &keymap::FnFrame) -> Result<()> {
+        self.send(frame.bytes())
+    }
 }
 
 impl Device {

@@ -112,6 +112,38 @@ fn main() -> Result<()> {
             live_keymap::key_test(&mut dev, keep, std::thread::sleep, &mut io::stdout())?;
             println!("Key write test passed. All keymaps are as they were.");
         }
+        [cmd, rest @ ..] if cmd == "fn-set" && !rest.is_empty() => {
+            let (os, rest) = match rest {
+                [flag, rest @ ..] if flag == "--mac" => (keymap::FN_MAC, rest),
+                rest => (keymap::FN_WIN, rest),
+            };
+            let changes = keymap::parse_fn_changes(os, rest)?;
+            let path = backup_path("keymap")?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Undo with  gk68 fn-restore {path}");
+                Ok(())
+            };
+            let out = &mut io::stdout();
+            live_keymap::fn_set(&mut dev, os, &changes, keep, std::thread::sleep, out)?;
+        }
+        [cmd, path] if cmd == "fn-restore" => {
+            let file = serde_json::from_slice(&fs::read(path)?)?;
+            let mut dev = Device::open(&discover()?)?;
+            live_keymap::fn_restore(&mut dev, &file, std::thread::sleep, &mut io::stdout())?;
+        }
+        [cmd, flag] if cmd == "fn-test" && flag == "--write" => {
+            let path = backup_path("keymap")?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Saved all keymaps in {path}");
+                Ok(())
+            };
+            live_keymap::fn_test(&mut dev, keep, std::thread::sleep, &mut io::stdout())?;
+            println!("Fn write test passed. All keymaps are as they were.");
+        }
         [cmd, path, rest @ ..] if cmd == "theme" && matches!(rest.len(), 0 | 2) => {
             let slot = match rest {
                 [flag, slot] if flag == "--slot" => theme::parse_slot(slot)?,
@@ -270,7 +302,8 @@ fn main() -> Result<()> {
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
                  | keymap FILE [--layer 0-3] KEY=ACTION... | key-test --write \
-                 | key-set KEY=ACTION... | key-restore FILE",
+                 | key-set KEY=ACTION... | key-restore FILE \
+                 | fn-test --write | fn-set [--mac] KEY=ACTION... | fn-restore FILE",
             ));
         }
     }

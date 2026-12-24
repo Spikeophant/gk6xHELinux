@@ -2,7 +2,7 @@
 //! Restore values come from a fresh read, or from a file saved here from one.
 //! Snapshot files are never accepted.
 use crate::decode::lights;
-use crate::keymap::KeyFrame;
+use crate::keymap::{FnFrame, KeyFrame};
 use crate::live_debounce::DebounceFrame;
 use crate::live_switch::SwitchFrame;
 use crate::rgb::{Changes, Frame, Lights, Mode, apply, current};
@@ -29,6 +29,9 @@ pub trait Port {
     /// Refused unless a port opts in, so test ports need no stub.
     fn write_key(&mut self, _: &KeyFrame) -> Result<()> {
         Err(Error::other("This port does not write keys"))
+    }
+    fn write_fn(&mut self, _: &FnFrame) -> Result<()> {
+        Err(Error::other("This port does not write Fn combos"))
     }
 }
 

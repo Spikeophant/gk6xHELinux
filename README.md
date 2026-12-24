@@ -102,7 +102,11 @@ Apply to keyboard changes the keyboard, with the same checks as `key-set`
 below. Type the phrase it shows to keep the change. Undo now, closing the
 window, or 60 seconds without the phrase puts the old keys back. For
 changes from an earlier run, use `key-restore`. Do not kill the program or unplug the
-keyboard during a change. Fn combos are view only.
+keyboard during a change.
+
+The Fn tabs work the same way, one map each for Windows and Mac mode. They need
+no phrase, because normal typing does not use them. A failed check puts the old
+combos back.
 
 The Lighting tab sets the effect, brightness, speed and color like `rgb-set`,
 and stores per-key themes like `theme-set`. These need no phrase. Undo last
@@ -130,6 +134,21 @@ seconds. Do not press Ctrl+C or unplug the keyboard at that prompt.
 Actions are plain keys, modifiers, media keys and `none`. Enter and Fn cannot be
 changed. `key-test --write` checks the write command: it sets Caps Lock to Esc on unused
 layer 3, checks all four layers and both Fn maps, and puts it back.
+`fn-test --write` does the same for the Fn write command, with the empty Fn+A
+combo in the Mac map.
+
+```fish
+target/debug/gk68 fn-set up=pageup down=pagedown "pageup=brightness+"
+target/debug/gk68 fn-restore ~/.local/state/gk68/keymap-1234567890123.json
+```
+
+`fn-set` changes what Fn plus a key does, in the Windows map or with `--mac` in
+the Mac one. KEY is the key's
+factory name, even if you remapped it with `key-set`. Besides the `key-set` actions
+it takes win lock, battery check, power save, brightness, speed and cycle color.
+Wireless and mode combos can only go back on their own keys. It checks every
+layer and undoes itself on a mismatch. `fn-restore` returns both Fn maps to the
+saved ones.
 
 ## Set all keys to mechanical
 

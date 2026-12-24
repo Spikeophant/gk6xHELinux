@@ -1,7 +1,7 @@
 //! Runs one write on its own thread and talks to the window by channel.
 //! The library does the checking, saving and undoing.
 use gk68::live::{Port, read_lights, rgb_restore, rgb_set};
-use gk68::live_keymap::{key_restore, key_set};
+use gk68::live_keymap::{fn_restore, fn_set, key_restore, key_set};
 use gk68::live_theme::{theme_restore, theme_set};
 use gk68::rgb::{self, Lights};
 use gk68::theme::{Picture, show_args};
@@ -21,6 +21,7 @@ pub const SECONDS: u64 = 60;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Keys,
+    Fn,
     Lights,
     Theme,
 }
@@ -35,6 +36,8 @@ pub struct Backup {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Order {
     Keys(Vec<(usize, u32)>),
+    /// Which Fn map, and its changes.
+    Fn(u8, Vec<(usize, u32)>),
     /// The same flags as rgb-set.
     Lights(Vec<String>),
     /// A theme for slot 4 and the brightness to show it at.
@@ -46,6 +49,7 @@ impl Order {
     pub fn kind(&self) -> Kind {
         match self {
             Order::Keys(_) => Kind::Keys,
+            Order::Fn(..) => Kind::Fn,
             Order::Lights(_) => Kind::Lights,
             Order::Theme(..) => Kind::Theme,
             Order::Restore(backup) => backup.kind,
@@ -108,7 +112,7 @@ pub fn run<P: Port>(
     let result = open().and_then(|mut dev| {
         let result = carry_out(&mut dev, order, path, events, answers, pause, tick, &mut out);
         // Also after a failure, so the window shows what is really there.
-        if kind != Kind::Keys
+        if matches!(kind, Kind::Lights | Kind::Theme)
             && let Ok(lights) = read_lights(&mut dev)
         {
             let _ = events.unbounded_send(Event::Lights(lights));
@@ -143,6 +147,7 @@ fn carry_out(
             };
             key_set(dev, &changes, |v| keep("keymap", v), confirm, pause, out)
         }
+        Order::Fn(os, changes) => fn_set(dev, os, &changes, |v| keep("keymap", v), pause, out),
         Order::Lights(args) => rgb_set(dev, &rgb::parse(&args)?, |v| keep("rgb", v), pause, out),
         Order::Theme(picture, level) => {
             let show = rgb::parse(&show_args(Some(&level.to_string())))?;
@@ -152,6 +157,7 @@ fn carry_out(
             let file = serde_json::from_slice(&std::fs::read(path)?)?;
             match kind {
                 Kind::Keys => key_restore(dev, &file, pause, out),
+                Kind::Fn => fn_restore(dev, &file, pause, out),
                 Kind::Lights => rgb_restore(dev, &file, pause, out),
                 Kind::Theme => theme_restore(dev, &file, pause, out),
             }
