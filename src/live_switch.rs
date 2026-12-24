@@ -1,5 +1,5 @@
-//! Sets the stored switch type of the I key, and nothing else.
-//! The change is undone unless the user types an i to show the key still works.
+//! Stored switch types: the I key alone, or all 67 keys at once.
+//! A change to mechanical is undone unless the user shows the keys still type.
 use crate::live::Port;
 use crate::snapshot::{Header, parse_page};
 use crate::{Page, Result, hex, identity};
@@ -9,6 +9,8 @@ use std::time::Duration;
 
 /// Matrix slot of the I key, the only one approved.
 const SLOT: usize = 50;
+/// Slots that can hold a key. The last two stayed 0 on the real board.
+const SLOTS: usize = 126;
 /// Vendor enum: 0 is the magnetic type this board stores, 7 is mechanical.
 const MAGNETIC: u8 = 0;
 const MECHANICAL: u8 = 7;
@@ -35,7 +37,11 @@ const TOP_DEADZONE: usize = 11;
 /// This top_deadzone byte changes by itself. It belongs to no key.
 const DRIFTS: usize = 126;
 
-/// A one-key 65 fc request. The private field makes `new` the only source.
+/// The vendor map has Insert here. This board has no such key.
+const NO_KEY: usize = 85;
+const PAGE: usize = 56;
+
+/// A 65 fc request, from `new` (I only) or `table` (every slot).
 pub struct SwitchFrame([u8; 64]);
 
 impl SwitchFrame {
@@ -50,9 +56,52 @@ impl SwitchFrame {
         Ok(Self(out))
     }
 
+    /// The all-keys form, three pages. Slots without a key always get 0.
+    fn table(kind: u8) -> Result<[Self; 3]> {
+        let types = table(kind)?;
+        Ok([0, 1, 2].map(|page| {
+            let mut out = [0; 64];
+            out[..5].copy_from_slice(&[0x65, 0xfc, 1, page as u8, u8::from(page == 2)]);
+            out[7] = !out[..7].iter().fold(0u8, |sum, &b| sum.wrapping_add(b));
+            let part = &types[page * PAGE..types.len().min((page + 1) * PAGE)];
+            out[8..8 + part.len()].copy_from_slice(part);
+            Self(out)
+        }))
+    }
+
     pub fn bytes(&self) -> &[u8; 64] {
         &self.0
     }
+}
+
+fn is_key(slot: usize) -> bool {
+    slot < 90 && slot != NO_KEY && crate::layout::BASE[slot] != 0
+}
+
+/// The wanted type for all 128 slots.
+fn table(kind: u8) -> Result<Vec<u8>> {
+    SwitchFrame::new(kind)?;
+    Ok((0..128).map(|slot| if is_key(slot) { kind } else { 0 }).collect())
+}
+
+pub fn parse_kind(kind: &str) -> Result<u8> {
+    match kind {
+        "mechanical" => Ok(MECHANICAL),
+        "magnetic" => Ok(MAGNETIC),
+        _ => Err(Error::other("Usage: gk68 switch-all mechanical|magnetic")),
+    }
+}
+
+pub const PHRASE: &str = "quick brown fox";
+
+/// Compares with the phrase, ignoring repeats because keys may still bounce.
+pub fn confirms_phrase(line: &str) -> bool {
+    let squeeze = |text: &str| {
+        let mut chars: Vec<char> = text.trim().to_lowercase().chars().collect();
+        chars.dedup();
+        chars
+    };
+    squeeze(line) == squeeze(PHRASE)
 }
 
 pub fn parse_args(key: &str, kind: &str) -> Result<u8> {
@@ -123,6 +172,10 @@ fn write_checked(
 ) -> Result<()> {
     dev.write_switch(&SwitchFrame::new(kind)?)?;
     pause(SETTLE);
+    compare(dev, expected)
+}
+
+fn compare(dev: &mut impl Port, expected: &Settings) -> Result<()> {
     let got = read_settings(dev)?;
     let changed: Vec<_> = GROUPS
         .iter()
@@ -156,7 +209,10 @@ fn revert(
 }
 
 fn record(id: &Value, settings: &Settings) -> Value {
-    let pages = |data: &Vec<u8>| data.as_chunks::<64>().0.iter().map(|p| hex(p)).collect();
+    let pages = |data: &[u8]| {
+        let pages = data.as_chunks::<64>().0.iter();
+        pages.map(|p| Value::from(hex(p))).collect()
+    };
     let groups = GROUPS.iter().zip(settings);
     let all: serde_json::Map<String, Value> = groups
         .map(|(g, data)| (g.0.into(), Value::Array(pages(data))))
@@ -174,6 +230,12 @@ pub fn switch_set(
 ) -> Result<()> {
     SwitchFrame::new(kind)?;
     let (id, original, old) = preflight(dev)?;
+    // Seen live: a one-key write turned an all-zero table into 255s elsewhere.
+    if original[SWITCHES][..SLOTS].iter().any(|&t| SwitchFrame::new(t).is_err()) {
+        return Err(Error::other(
+            "Other keys hold unexpected switch types. Nothing was written",
+        ));
+    }
     let _ = writeln!(out, "I key      {}", describe(old));
     if old == kind {
         let _ = writeln!(out, "Already set. Nothing was written.");
@@ -191,6 +253,79 @@ pub fn switch_set(
     }
     let _ = writeln!(out, "Kept.");
     Ok(())
+}
+
+/// Write the whole table, then compare every setting.
+fn write_table(
+    dev: &mut impl Port,
+    kind: u8,
+    before: &Settings,
+    pause: &impl Fn(Duration),
+) -> Result<()> {
+    let mut expected = before.clone();
+    expected[SWITCHES] = table(kind)?;
+    // The vendor app also waits before it sends this parameter.
+    pause(SETTLE);
+    for frame in SwitchFrame::table(kind)? {
+        dev.write_switch(&frame)?;
+    }
+    pause(SETTLE);
+    compare(dev, &expected)
+}
+
+/// All zeros is what the board reported before anything was written to it.
+fn reset_table(dev: &mut impl Port, before: &Settings, pause: &impl Fn(Duration)) -> Result<()> {
+    let first = write_table(dev, MAGNETIC, before, pause);
+    first.or_else(|_| write_table(dev, MAGNETIC, before, pause))
+}
+
+pub fn switch_all(
+    dev: &mut impl Port,
+    kind: u8,
+    save: impl FnOnce(&Value) -> Result<()>,
+    confirm: impl FnOnce() -> Result<bool>,
+    pause: impl Fn(Duration),
+    out: &mut impl Write,
+) -> Result<()> {
+    let wanted = table(kind)?;
+    let id = identity(dev.query([0x8f, 0, 0, 0, 0])?)?;
+    let before = read_settings(dev)?;
+    if read_settings(dev)? != before {
+        return Err(Error::other("Settings reads disagree. Nothing was written"));
+    }
+    // 255 is what the one-key write left in the other slots.
+    if before[SWITCHES].iter().any(|t| ![MAGNETIC, MECHANICAL, 255].contains(t)) {
+        return Err(Error::other("Unexpected switch types. Nothing was written"));
+    }
+    if before[SWITCHES] == wanted {
+        let _ = writeln!(out, "All keys are already {}. Nothing was written.", describe(kind));
+        return Ok(());
+    }
+    let mut saved = record(&id, &before);
+    saved["kind"] = json!("switch_all_original");
+    saved["key"] = json!("all");
+    save(&saved)?;
+    if kind == MAGNETIC {
+        reset_table(dev, &before, &pause)
+            .map_err(|e| Error::other(format!("RESET NOT VERIFIED: {e}")))?;
+        let _ = writeln!(out, "All slots  {}, no other switch setting changed", describe(kind));
+        return Ok(());
+    }
+    let problem = match write_table(dev, kind, &before, &pause) {
+        Err(e) => format!("Write not verified: {e}"),
+        Ok(()) => {
+            let _ = writeln!(out, "67 keys    {}, no other switch setting changed", describe(kind));
+            if matches!(confirm(), Ok(true)) {
+                let _ = writeln!(out, "Kept. Measure with  gk68 chatter 120");
+                return Ok(());
+            }
+            "The phrase was not confirmed".into()
+        }
+    };
+    Err(Error::other(match reset_table(dev, &before, &pause) {
+        Ok(()) => format!("{problem}. All slots are back to 0 and verified"),
+        Err(e) => format!("{problem}. UNDO NOT VERIFIED ({e}). Run gk68 switch-all magnetic"),
+    }))
 }
 
 pub fn switch_restore(
@@ -243,6 +378,7 @@ mod tests {
     struct Sim {
         data: Settings,
         writes: Vec<u8>,
+        pages: Vec<u8>,
         reads: usize,
         ignore: bool,
         fail: bool,
@@ -258,12 +394,33 @@ mod tests {
         Sim {
             data,
             writes: vec![],
+            pages: vec![],
             reads: 0,
             ignore: false,
             fail: false,
             side_effect: false,
             unstable: false,
             wrong_model: false,
+        }
+    }
+
+    impl Sim {
+        fn write_page(&mut self, b: &[u8; 64]) -> Result<()> {
+            assert_eq!(b[..8].iter().fold(0u8, |a, &x| a.wrapping_add(x)), 255);
+            assert_eq!((b[4], b[5], b[6]), (u8::from(b[3] == 2), 0, 0));
+            self.pages.push(b[3]);
+            if self.fail && self.pages.len() == 2 {
+                return Err(Error::other("transfer failed"));
+            }
+            let start = usize::from(b[3]) * 56;
+            let end = (start + 56).min(128);
+            if !self.ignore {
+                self.data[SWITCHES][start..end].copy_from_slice(&b[8..8 + end - start]);
+            }
+            if self.side_effect {
+                self.data[2][100] = b[8 + 1];
+            }
+            Ok(())
         }
     }
 
@@ -297,6 +454,9 @@ mod tests {
         }
         fn write_switch(&mut self, frame: &SwitchFrame) -> Result<()> {
             let b = frame.bytes();
+            if b[2] == 1 {
+                return self.write_page(b);
+            }
             assert_eq!(b[..7], [0x65, 0xfc, 0, 50, 1, 0, 0]);
             assert_eq!(b[..8].iter().fold(0u8, |a, &x| a.wrapping_add(x)), 255);
             assert!(b[9..].iter().all(|&x| x == 0));
@@ -380,6 +540,7 @@ mod tests {
 
         // A side effect that the undo cannot clear is reported loudly.
         let mut dev = sim();
+        dev.data[2][100] = 9;
         dev.side_effect = true;
         let error = set(&mut dev, Ok(true)).0.unwrap_err().to_string();
         assert!(error.contains("UNDO NOT VERIFIED"));
@@ -393,9 +554,109 @@ mod tests {
         let saved = set(&mut sim(), Ok(true)).1.unwrap();
         for mut dev in [Sim { ignore: true, ..sim() }, Sim { side_effect: true, ..sim() }] {
             dev.data[SWITCHES][SLOT] = 7;
+            dev.data[2][100] = 9;
             assert!(restore(&mut dev, &saved).is_err());
             assert_eq!(dev.writes, [0]);
         }
+    }
+
+    #[test]
+    fn refuses_the_table_seen_after_the_first_live_write() {
+        let mut dev = sim();
+        dev.data[SWITCHES][..SLOTS].fill(255);
+        dev.data[SWITCHES][SLOT] = 0;
+        let (result, saved) = set(&mut dev, Ok(true));
+        assert!(result.unwrap_err().to_string().contains("Other keys"));
+        assert!(saved.is_none() && dev.writes.is_empty());
+    }
+
+    /// The state the first live run left behind.
+    fn damaged() -> Sim {
+        let mut dev = sim();
+        dev.data[SWITCHES][..SLOTS].fill(255);
+        dev.data[SWITCHES][SLOT] = 7;
+        dev
+    }
+
+    fn all(dev: &mut Sim, kind: u8, answer: Result<bool>) -> (Result<()>, bool) {
+        let mut saved = false;
+        let keep = |v: &Value| {
+            assert_eq!(v["kind"], "switch_all_original");
+            saved = true;
+            Ok(())
+        };
+        let result = switch_all(dev, kind, keep, || answer, |_| (), &mut vec![]);
+        (result, saved)
+    }
+
+    #[test]
+    fn table_covers_only_real_keys() {
+        let types = table(7).unwrap();
+        assert_eq!(types.len(), 128);
+        assert_eq!(types.iter().filter(|&&t| t == 7).count(), 67);
+        // I and A are keys. Insert, the knob entries and spare slots are not.
+        assert_eq!((types[50], types[9]), (7, 7));
+        assert!(types[85] == 0 && types[90..].iter().all(|&t| t == 0));
+        assert!(table(0).unwrap().iter().all(|&t| t == 0));
+        assert!(table(255).is_err() && SwitchFrame::table(1).is_err());
+        let last = &SwitchFrame::table(7).unwrap()[2];
+        assert_eq!(last.bytes()[..8], [0x65, 0xfc, 1, 2, 1, 0, 0, 0x9a]);
+        assert!(parse_kind("7").is_err() && parse_kind("mechanical").unwrap() == 7);
+        assert!(confirms_phrase("Quick  brrown foxx\n"));
+        for bad in ["", "\n", "quick brown", "quck brown fox"] {
+            assert!(!confirms_phrase(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn all_keys_kept_only_when_confirmed() {
+        let mut dev = damaged();
+        let (result, saved) = all(&mut dev, 7, Ok(true));
+        result.unwrap();
+        assert!(saved);
+        assert_eq!((&dev.data[SWITCHES], &dev.pages[..]), (&table(7).unwrap(), &[0, 1, 2][..]));
+        assert!(!all(&mut dev, 7, Ok(true)).1);
+        all(&mut dev, 0, Err(Error::other("not asked"))).0.unwrap();
+        assert_eq!(dev.data[SWITCHES], [0; 128]);
+
+        for answer in [Ok(false), Err(Error::other("no terminal"))] {
+            let mut dev = damaged();
+            let error = all(&mut dev, 7, answer).0.unwrap_err().to_string();
+            assert!(error.contains("not confirmed") && error.contains("back to 0 and verified"));
+            assert_eq!(dev.data[SWITCHES], [0; 128]);
+        }
+    }
+
+    #[test]
+    fn all_keys_problems_go_back_to_zero_or_are_loud() {
+        // The second page fails once, so the table is half written.
+        let mut dev = Sim { fail: true, ..damaged() };
+        let error = all(&mut dev, 7, Ok(true)).0.unwrap_err().to_string();
+        assert!(error.contains("transfer failed") && error.contains("back to 0 and verified"));
+        assert_eq!(dev.data[SWITCHES], [0; 128]);
+
+        for kind in [0, 7] {
+            let mut stuck = Sim { ignore: true, ..damaged() };
+            assert!(all(&mut stuck, kind, Ok(true)).0.unwrap_err().to_string().contains("NOT VERIFIED"));
+            let mut side = Sim { side_effect: true, ..damaged() };
+            side.data[2][100] = 9;
+            let error = all(&mut side, kind, Ok(true)).0.unwrap_err().to_string();
+            assert!(error.contains("NOT VERIFIED") && error.contains("actuation"));
+        }
+    }
+
+    #[test]
+    fn all_keys_refuses_before_any_write() {
+        let mut odd = damaged();
+        odd.data[SWITCHES][3] = 3;
+        for mut dev in [Sim { wrong_model: true, ..damaged() }, Sim { unstable: true, ..damaged() }, odd] {
+            let (result, saved) = all(&mut dev, 7, Ok(true));
+            assert!(result.is_err() && !saved && dev.pages.is_empty());
+        }
+        let mut dev = damaged();
+        let full = |_: &Value| Err(Error::other("disk full"));
+        assert!(switch_all(&mut dev, 7, full, || Ok(true), |_| (), &mut vec![]).is_err());
+        assert!(dev.pages.is_empty());
     }
 
     #[test]

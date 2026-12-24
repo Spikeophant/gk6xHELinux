@@ -361,7 +361,7 @@ does not filter these bounces. Possible reasons, none tested: the firmware
 applies debounce only to switch type 7, the unit is smaller than 1 ms, or this
 model ignores the value.
 
-Switch type, vendor code only, never sent. The v4 driver encodes types with
+Switch type. The one-key form was sent live for I, slot 50. See the result below. The v4 driver encodes types with
 the app's own enum, so mechanical is 7. It has two write forms:
 
 - All keys: 65 fc 01 page last, as above.
@@ -375,6 +375,46 @@ sends, not what the firmware does on receiving a new type, so an effect on
 calibration remains possible. Neither vendor file examined shows special
 handling of type 7. All seven captures that include switch types read 0 in all
 128 positions.
+
+Live result on 2026-12-23: the one-key form has a side effect. Before the first
+switch-set all 128 types read 0. Before the second, slots 0 to 125 except I
+read 255 and I read 0. After it, I reads 7 and the others still 255. Slots 126
+and 127 stayed 0. No other switch setting changed apart from the known drift,
+and a full snapshot differs from the previous one only in switches. A likely
+reading, not proven, is that the table was never stored, read as 0 by default,
+and the first write created it with erased flash bytes. v4 shows an unknown
+type such as 255 as its default, 0. What the firmware does with 255 is unknown.
+switch-restore writes only I, so it cannot undo this. switch-set now refuses to
+run on such a table. The full undo needs the all-keys
+form, which switch-all sends as three pages of 56, 56 and 16 types.
+
+Live result on 2026-12-23: after switch-all mechanical a full snapshot shows 67
+slots at 7 and 61 at 0, so the 255s are gone. Only switches differs from the
+snapshot before the switch type work. This confirms the all-keys form. With
+debounce still 5, chatter 120 gave 5 suspects in 778 presses: O 2, A 1, S 1,
+L 1, gaps 0.9 to 2.5 ms. That is 0.64%, against 18 in 1814 (0.99%) over the two
+earlier runs. By the limits set beforehand, 3 or more is no clear effect, and a
+drop this size happens by chance about one time in four. Type 7 with debounce 5
+therefore does not filter these bounces. O has 5 of all 23 suspects in the
+three typing runs.
+
+Then debounce-set 10, confirmed as 0a in a full snapshot, with type 7 kept. One
+suspect in 865 presses, on T, gap 1.1 ms. That is 0.12% and counts as improved.
+At the original 0.99% rate about 8.6 were expected, and 1 or fewer would happen
+by chance under 1% of the time. Against type 7 with debounce 5 alone the
+evidence is weaker, about 9%. Debounce 10 with type 0 was not tested, so whether
+type 7 matters is open. One bounce of 1.1 ms still got through, so this is not a
+plain 10 ms filter. Presses were just under the 950 aimed for. Whether either
+setting survives a replug is untested.
+
+With I at 7 and the rest at 255, a 90 second run of mostly I taps gave 363
+presses, about 137 of them I, with no double on I and one on A, 0.8 ms. There
+was no matching run before the change, so this is encouraging, not proof.
+
+The owner's board has a rotary knob and no Insert key. The vendor base map puts
+Insert at slot 85, and decode still shows that name. Slots 90 to 92 hold volume
+down, volume up and mute, so they are probably the knob, and slot 85 is
+probably unused. Neither is confirmed by turning or pressing it.
 
 ### Live verification and remaining gaps
 
@@ -391,4 +431,5 @@ live travel samples and calibration commands. Neither is used here.
 There is no verified read path for dynamic RGB frames or for selecting
 inactive magnetic profiles without changing state. These gaps, unverified
 macro tails, ambiguous settings and lack of a tested restore prevent
-claiming a complete recovery image. All writes except main RGB, picture slot 4 and debounce remain disabled.
+claiming a complete recovery image. All writes except main RGB, picture slot 4,
+debounce and switch types remain disabled.

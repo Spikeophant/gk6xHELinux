@@ -23,9 +23,13 @@ with evidence, distinguishing vendor code from actual wired observations.
 - The owner approved opcode 65 on 2026-12-23 for the switch type (fc) of the I key
   only, slot 50, values 0 and 7, sent by switch-set and switch-restore as a
   SwitchFrame. switch-set saves all per-key switch settings first, checks them
-  all after, and undoes the change unless an i is typed. Any other key,
-  parameter or the all-keys form needs new approval. The owner runs these too.
-  Agents do not.
+  all after, and undoes the change unless an i is typed. Any other
+  single key or parameter needs new approval. The owner runs these too. Agents
+  do not.
+- The owner approved the all-keys form of 65 fc on 2026-12-23, sent only by
+  switch-all. The 67 real keys get 7 or 0 and every other slot, with the knob
+  and slot 85, gets 0. It saves first, checks all per-key switch settings after
+  and returns to all zeros unless a phrase is typed. The owner runs it.
 - The owner approved the 94 read (dynamic-light command) on 2026-12-23. Its
   setter 14 and the color stream 0f are not approved.
 - Never flash, enter bootloader, reset, pair,

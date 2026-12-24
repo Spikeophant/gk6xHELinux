@@ -2,7 +2,7 @@
 
 The Rust CLI targets the Skyloong GK68 (model 2967, USB version 0x0405).
 It can change the main lighting, custom picture slot 4, the debounce
-value and the switch type of the I key, nothing else. Build with Rust 2024 (rustc 1.88+)
+value and the stored switch types, nothing else. Build with Rust 2024 (rustc 1.88+)
 and Fedora hidapi (`libhidapi-hidraw.so.0`).
 
 ## Inspect a saved snapshot
@@ -84,7 +84,28 @@ may ignore it. Measure with `chatter` before and after. The unit is not
 confirmed. A value of 0 cannot be told from an echoed request, so it is always
 shown as provisional.
 
+## Set all keys to mechanical
+
+For boards with mechanical switches. Close other configurators first.
+
+```fish
+target/debug/gk68 switch-all mechanical
+target/debug/gk68 switch-all magnetic
+```
+
+This sets the stored switch type of the 67 real keys. The knob and unused
+positions get 0. Key assignments are not touched. It saves the current switch
+settings, writes, and checks that nothing else changed. For `mechanical` it
+then asks you to type a phrase on the GK68 within 60 seconds. Otherwise it sets
+every type to 0, which is how the board started. Do not press Ctrl+C or unplug
+the keyboard at that prompt. `magnetic` is the undo, and asks for nothing, so
+you can paste it with the mouse. The effect on calibration is unknown.
+
 ## Try the mechanical switch type on I
+
+**Do not run this for now.** The first live run also changed the stored type of
+the other keys from 0 to 255, and `switch-restore` cannot undo that part. See
+PROTOCOL.md.
 
 An experiment for boards with mechanical switches. It changes the stored type
 of the I key only. Close other configurators first.

@@ -70,9 +70,9 @@ unsafe extern "C" {
     fn tcflush(fd: c_int, queue: c_int) -> c_int;
 }
 
-/// Asks for a typed i. False on anything else, or after 30 seconds.
-fn confirm_i_key() -> Result<bool> {
-    println!("On the GK68, type  i  then Enter within 30 seconds to keep this.");
+/// Asks for typed text. False on anything else, or when time runs out.
+fn confirm_typed(text: &str, seconds: u64, check: fn(&str) -> bool) -> Result<bool> {
+    println!("On the GK68, type  {text}  then Enter within {seconds} seconds to keep this.");
     println!("Do nothing, or press Enter alone, to undo it.");
     // Drop anything typed before the change. 0 is stdin and TCIFLUSH on Linux.
     if unsafe { tcflush(0, 0) } != 0 {
@@ -83,8 +83,8 @@ fn confirm_i_key() -> Result<bool> {
         let mut line = String::new();
         let _ = tx.send(io::stdin().read_line(&mut line).map(|_| line));
     });
-    match rx.recv_timeout(Duration::from_secs(30)) {
-        Ok(line) => Ok(live_switch::confirms(&line?)),
+    match rx.recv_timeout(Duration::from_secs(seconds)) {
+        Ok(line) => Ok(check(&line?)),
         Err(_) => Ok(false),
     }
 }
@@ -367,7 +367,30 @@ fn main() -> Result<()> {
                 &mut dev,
                 kind,
                 keep,
-                confirm_i_key,
+                || confirm_typed("i", 30, live_switch::confirms),
+                std::thread::sleep,
+                &mut io::stdout(),
+            )?;
+        }
+        [cmd, kind] if cmd == "switch-all" => {
+            let kind = live_switch::parse_kind(kind)?;
+            if !io::stdin().is_terminal() {
+                return Err(io::Error::other("switch-all must run in a terminal"));
+            }
+            let path = backup_path("switch-all")?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Saved the current settings in {path}");
+                println!("Undo with  gk68 switch-all magnetic");
+                Ok(())
+            };
+            let phrase = live_switch::PHRASE;
+            live_switch::switch_all(
+                &mut dev,
+                kind,
+                keep,
+                || confirm_typed(phrase, 60, live_switch::confirms_phrase),
                 std::thread::sleep,
                 &mut io::stdout(),
             )?;
@@ -428,7 +451,8 @@ fn main() -> Result<()> {
                  | rgb-set CHANGES | rgb-restore FILE | theme FILE [--slot 0-4] \
                  | theme-set FILE [--brightness 1-4] | theme-restore SAVED_FILE \
                  | debounce-set 0-10 | debounce-restore FILE \
-                 | switch-set I mechanical|magnetic | switch-restore FILE",
+                 | switch-set I mechanical|magnetic | switch-restore FILE \
+                 | switch-all mechanical|magnetic",
             ));
         }
     }
