@@ -3,6 +3,7 @@
 use gk68::live::{Port, paint_effects, read_lights, rgb_restore, rgb_set};
 use gk68::live_debounce::{debounce_restore, debounce_set};
 use gk68::live_keymap::{fn_restore, fn_set, key_restore, key_set};
+use gk68::live_options::{Change, option_restore, option_set};
 use gk68::live_switch::{PHRASE, Switches, switches_restore, switches_set};
 use gk68::live_theme::{theme_restore, theme_set};
 use gk68::rgb::{self, Lights, Paint};
@@ -31,6 +32,7 @@ pub enum Kind {
     Theme,
     Debounce,
     Switches,
+    Option,
 }
 
 impl Kind {
@@ -58,6 +60,7 @@ pub enum Order {
     Theme(Box<Picture>, u8),
     Debounce(u8),
     Switches(Switches),
+    Option(Change),
     Restore(Backup),
 }
 
@@ -71,6 +74,7 @@ impl Order {
             Order::Theme(..) => Kind::Theme,
             Order::Debounce(_) => Kind::Debounce,
             Order::Switches(_) => Kind::Switches,
+            Order::Option(_) => Kind::Option,
             Order::Restore(backup) => backup.kind,
         }
     }
@@ -138,7 +142,7 @@ pub fn run<P: Port>(
         {
             let _ = events.unbounded_send(Event::Lights(lights));
         }
-        if matches!(kind, Kind::Debounce | Kind::Switches) {
+        if matches!(kind, Kind::Debounce | Kind::Switches | Kind::Option) {
             let _ = events.unbounded_send(Event::Settings(settings::read(&mut dev)));
         }
         result
@@ -182,6 +186,9 @@ fn carry_out(
         Order::Switches(to) => {
             switches_set(dev, to, |v| keep("switch-all", v), || confirm(PHRASE), pause, out)
         }
+        Order::Option(change) => {
+            option_set(dev, change, |v| keep("option", v), confirm, pause, out)
+        }
         Order::Restore(Backup { kind, path }) => {
             let file = serde_json::from_slice(&std::fs::read(path)?)?;
             match kind {
@@ -190,6 +197,7 @@ fn carry_out(
                 Kind::Lights | Kind::Paint => rgb_restore(dev, &file, pause, out),
                 Kind::Theme => theme_restore(dev, &file, pause, out),
                 Kind::Debounce => debounce_restore(dev, &file, pause, out),
+                Kind::Option => option_restore(dev, &file, pause, out),
                 Kind::Switches => switches_restore(dev, &file, || confirm(PHRASE), pause, out),
             }
         }

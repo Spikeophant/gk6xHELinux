@@ -12,6 +12,7 @@ use gk68::live::read_lights;
 use gk68::rgb::{Lights, Paint};
 use gk68::theme::Theme as KeyTheme;
 use gk68::live_keymap::{Keys, STUCK, read_keys};
+use gk68::live_options::Change;
 use gk68::live_switch::{RESET_FAILED, Switches, same_typed};
 use iced::widget::{button, column, combo_box, container, row, scrollable, space, text, text_input};
 use iced::{Background, Border, Center, Color, Element, Fill, Task, Theme, border, clipboard, theme, window};
@@ -117,6 +118,8 @@ struct App {
     draft: Draft,
     /// A debounce value picked but not applied.
     debounce: Option<u8>,
+    /// The same for one of the other settings.
+    option: Option<Change>,
     /// Waiting for a second click before painting every effect.
     asked_paint: Option<Paint>,
     themes: Vec<Result<KeyTheme, String>>,
@@ -150,6 +153,8 @@ enum Message {
     CancelPaint,
     PickDebounce(u8),
     ApplyDebounce,
+    PickOption(Change),
+    ApplyOption,
     SetSwitches(Switches),
     Undo,
     Writer(Event),
@@ -179,6 +184,7 @@ impl App {
             undo: vec![],
             draft: Draft::default(),
             debounce: None,
+            option: None,
             asked_paint: None,
             themes: lighting::themes(None),
             status,
@@ -228,8 +234,8 @@ impl App {
         };
         let stuck = result.as_ref().is_err_and(|e| e.contains(STUCK) || e.contains(RESET_FAILED));
         let failed = result.is_err();
-        // Key, Fn and switch type changes undo themselves. No backup means nothing was written.
-        let undone = failed && matches!(job.kind, Kind::Keys | Kind::Fn | Kind::Switches) && !stuck;
+        // These undo themselves. No backup means nothing was written.
+        let undone = failed && matches!(job.kind, Kind::Keys | Kind::Fn | Kind::Switches | Kind::Option) && !stuck;
         let left_changed = job.saved.is_some() && !undone;
         self.outcome = Some(result.map(|()| match job.kind {
             _ if job.restoring => "Undone. The earlier settings are back and verified.",
@@ -239,6 +245,7 @@ impl App {
             Kind::Lights => "Done. The new lighting is on the keyboard and verified.",
             Kind::Paint => "Done. All 17 effects were written. Try Fn+[ and Fn+]. Undo brings back only the effect showing.",
             Kind::Debounce => "Done. The new debounce is on the keyboard and verified.",
+            Kind::Option => "Done. The new setting is on the keyboard and verified.",
             Kind::Switches => "Done. The new switch type is on the keyboard and verified.",
             Kind::Theme => "Done. The theme is on the keyboard and verified.",
         }));
@@ -257,6 +264,9 @@ impl App {
         }
         if !failed && job.kind == Kind::Debounce {
             self.debounce = None;
+        }
+        if !failed && job.kind == Kind::Option {
+            self.option = None;
         }
         // The keys did not change, so what did is enough, and quick to read.
         if let (Some(lights), Status::Ready(board)) = (job.lights, &mut self.status) {
@@ -369,6 +379,12 @@ impl App {
             Message::ApplyDebounce => {
                 if let (Status::Ready(_), Some(value)) = (&self.status, self.debounce) {
                     return self.write(Order::Debounce(value));
+                }
+            }
+            Message::PickOption(change) => self.option = Some(change),
+            Message::ApplyOption => {
+                if let (Status::Ready(_), Some(change)) = (&self.status, self.option) {
+                    return self.write(Order::Option(change));
                 }
             }
             Message::SetSwitches(to) => {
@@ -536,6 +552,7 @@ impl App {
                 Kind::Lights | Kind::Paint => "lighting",
                 Kind::Theme => "lighting and pictures",
                 Kind::Debounce => "debounce",
+                Kind::Option => "settings",
                 Kind::Switches => "switch types",
             };
             out = out.push(
@@ -568,7 +585,8 @@ impl App {
         ]
         .spacing(8);
         if self.view == View::Settings {
-            return column![tabs, settings::view(self, settings)].spacing(14).into();
+            let page = column![tabs, settings::view(self, settings)].spacing(14);
+            return scrollable(page.padding(iced::Padding::ZERO.right(16))).into();
         }
         let (map, default): (_, &[u32; 128]) = match self.view {
             View::Main | View::Lighting | View::Settings => (&keys.main, &BASE),
@@ -752,6 +770,7 @@ fn writing(job: &Job) -> Element<'_, Message> {
         Kind::Paint => "Painting all effects",
         Kind::Theme => "Storing the theme",
         Kind::Debounce => "Changing the debounce",
+        Kind::Option => "Changing the setting",
         Kind::Switches => "Changing the switch type",
     };
     let mut out = column![heading(title)];
@@ -898,10 +917,12 @@ mod tests {
 
     fn loaded(main: Vec<u32>) -> Message {
         let keys = Keys { main, fn_win: WIN.to_vec(), fn_mac: MAC.to_vec() };
-        Message::Loaded(Ok(Board { keys, lights: Ok(lights(RAIN)), settings: SETTINGS }))
+        Message::Loaded(Ok(Board { keys, lights: Ok(lights(RAIN)), settings: settings() }))
     }
 
-    const SETTINGS: Settings = Settings { debounce: Ok(10), switches: Ok(Switches::Mechanical) };
+    fn settings() -> Settings {
+        Settings { switches: Ok(Switches::Mechanical), ..settings::read(&mut fake()) }
+    }
 
     /// Synthetic: factory keys, with Caps Lock already sending Esc.
     fn ready() -> App {
@@ -988,7 +1009,7 @@ mod tests {
             assert!(matches!(app.status, Status::Reading), "the maps are read again");
             let mut keys = Keys { main: BASE.to_vec(), fn_win: WIN.to_vec(), fn_mac: MAC.to_vec() };
             if os == 0 { keys.fn_win[82] = 0x4b00 } else { keys.fn_mac[82] = 0x4b00 }
-            let _ = app.update(Message::Loaded(Ok(Board { keys, lights: Ok(lights(RAIN)), settings: SETTINGS })));
+            let _ = app.update(Message::Loaded(Ok(Board { keys, lights: Ok(lights(RAIN)), settings: settings() })));
             assert!(app.planned().is_empty());
             let backup = app.undo[0].clone();
             click(&mut app, "Undo last change");
@@ -1049,6 +1070,8 @@ mod tests {
         pictures: Arc<Mutex<[[u8; 384]; 5]>>,
         debounce: Arc<Mutex<u8>>,
         types: Arc<Mutex<Vec<u8>>>,
+        /// Pages by read opcode.
+        options: Arc<Mutex<BTreeMap<u8, Page>>>,
     }
 
     fn fake() -> Fake {
@@ -1063,6 +1086,14 @@ mod tests {
             pictures: Arc::new(Mutex::new([[0; 384]; 5])),
             debounce: Arc::new(Mutex::new(10)),
             types: Arc::new(Mutex::new(vec![0; 128])),
+            options: Arc::new(Mutex::new(BTreeMap::from([0x83, 0x89, 0x91, 0x97].map(|op| {
+                let mut page = [0; 64];
+                (page[0], page[7]) = (op, !op);
+                if op == 0x91 {
+                    page[8..16].copy_from_slice(&[120, 0, 120, 0, 0x90, 6, 0x90, 6]);
+                }
+                (op, page)
+            })))),
         }
     }
 
@@ -1104,6 +1135,8 @@ mod tests {
                     page[1] = *self.debounce.lock().unwrap();
                     return Ok(page);
                 }
+                0x83 | 0x89 | 0x91 | 0x97 => return Ok(self.options.lock().unwrap()[&h[0]]),
+                0x85 | 0x88 => return Ok(page),
                 0xe5 => {
                     if h[1] == 0xfc {
                         let start = usize::from(h[3]) * 64;
@@ -1160,6 +1193,15 @@ mod tests {
         fn write_debounce(&mut self, frame: &gk68::live_debounce::DebounceFrame) -> gk68::Result<()> {
             if self.accepts() {
                 *self.debounce.lock().unwrap() = frame.bytes()[1];
+            }
+            Ok(())
+        }
+        fn write_option(&mut self, frame: &gk68::live_options::OptionFrame) -> gk68::Result<()> {
+            if self.accepts() {
+                let mut page = *frame.bytes();
+                page[0] |= 0x80;
+                page[7] = !page[0];
+                self.options.lock().unwrap().insert(page[0], page);
             }
             Ok(())
         }
@@ -1417,6 +1459,59 @@ mod tests {
     }
 
     #[test]
+    fn other_settings_apply_and_undo() {
+        let (mut app, dev) = (ready(), fake());
+        let _ = app.update(Message::Show(View::Settings));
+        let _ = app.update(Message::ApplyOption);
+        assert!(app.job.is_none() && ui(&app).find("Apply setting").is_err());
+        let before = dev.options.lock().unwrap().clone();
+        for (label, change, op, at, value) in [
+            ("Mac", Change::Mac(true), 0x89, 1, 1),
+            ("60 min", Change::Sleep(gk68::live_options::Timer::BluetoothDeep, 60), 0x91, 13, 14),
+        ] {
+            click(&mut app, label);
+            assert_eq!(app.option, Some(change));
+            click(&mut app, "Apply setting");
+            assert_eq!(app.job.as_ref().unwrap().kind, Kind::Option);
+            drive(&mut app, &dev, Order::Option(change), |_| panic!("no phrase"));
+            assert_eq!(dev.options.lock().unwrap()[&op][at], value);
+            // Shown from a fresh read, with nothing left to apply.
+            let Status::Ready(board) = &app.status else { panic!() };
+            assert!(board.settings.options.as_ref().unwrap().has(change) && app.option.is_none());
+            let backup = app.undo[0].clone();
+            click(&mut app, "Undo last change");
+            drive(&mut app, &dev, Order::Restore(backup.clone()), |_| panic!());
+            assert_eq!(*dev.options.lock().unwrap(), before);
+            std::fs::remove_file(backup.path).unwrap();
+        }
+        // Picking what is already set offers nothing.
+        click(&mut app, "8000 Hz");
+        assert!(ui(&app).find("Apply setting").is_err());
+        // Polling needs the phrase, and comes back without it.
+        click(&mut app, "1000 Hz");
+        assert!(ui(&app).find("Polling 8000 Hz  →  Polling 1000 Hz").is_ok());
+        click(&mut app, "Apply setting");
+        let mut asked = false;
+        drive(&mut app, &dev, Order::Option(Change::Rate(3)), |app| {
+            asked = true;
+            assert!(ui(app).find("one more time").is_ok());
+            click(app, "Undo now");
+        });
+        assert!(asked && app.undo.is_empty());
+        assert!(matches!(&app.outcome, Some(Err(e)) if e.contains("back and verified")));
+        assert_eq!(*dev.options.lock().unwrap(), before);
+    }
+
+    #[test]
+    fn a_setting_that_does_not_fit_says_why() {
+        let mut app = ready();
+        let _ = app.update(Message::Show(View::Settings));
+        let _ = app.update(Message::PickOption(Change::parse("sleep-bluetooth", "30").unwrap()));
+        assert!(ui(&app).find("Bluetooth deep sleep cannot come before Bluetooth sleep").is_ok());
+        assert!(ui(&app).find("Apply setting").is_err());
+    }
+
+    #[test]
     fn switch_types_need_the_phrase_and_undo() {
         let count = |dev: &Fake| dev.types.lock().unwrap().iter().filter(|&&t| t == 7).count();
         let (mut app, dev) = (ready(), fake());
@@ -1463,11 +1558,17 @@ mod tests {
     fn odd_settings_are_shown_and_not_offered() {
         let mut app = ready();
         if let Status::Ready(board) = &mut app.status {
-            board.settings = Settings { debounce: Err("odd reply".into()), switches: Ok(Switches::Mixed) };
+            board.settings = Settings {
+                debounce: Err("odd reply".into()),
+                switches: Ok(Switches::Mixed),
+                options: Err("odd option".into()),
+            };
         }
         let _ = app.update(Message::Show(View::Settings));
         assert!(ui(&app).find("This cannot be changed here: odd reply").is_ok());
         assert!(ui(&app).find("8").is_err());
+        assert!(ui(&app).find("This cannot be changed here: odd option").is_ok());
+        assert!(ui(&app).find("8000 Hz").is_err());
         assert!(ui(&app).find("The keys do not all have the same type.").is_ok());
     }
 
@@ -1552,7 +1653,7 @@ mod tests {
         assert!(ui(&app).find("Apply theme").is_err());
         // Lighting this tool does not know leaves the keys usable.
         let keys = Keys { main: BASE.to_vec(), fn_win: WIN.to_vec(), fn_mac: MAC.to_vec() };
-        let _ = app.update(Message::Loaded(Ok(Board { keys, lights: Err("mode 22".into()), settings: SETTINGS })));
+        let _ = app.update(Message::Loaded(Ok(Board { keys, lights: Err("mode 22".into()), settings: settings() })));
         for message in [Message::ApplyTheme, Message::ApplyLights] {
             let _ = app.update(message);
             assert!(app.job.is_none());
@@ -1670,6 +1771,7 @@ mod tests {
         draw(&app, "paint");
         let _ = app.update(Message::Show(View::Settings));
         let _ = app.update(Message::PickDebounce(8));
+        let _ = app.update(Message::PickOption(Change::Rate(3)));
         draw(&app, "settings");
     }
 }

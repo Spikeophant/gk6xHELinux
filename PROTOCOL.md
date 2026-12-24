@@ -273,7 +273,7 @@ for model 2967. 0f is the live color stream described below.
 
 ### Option setters
 
-Vendor code only until option-test has run. In v4 the setters are 03 rate, 09
+In v4 the setters are 03 rate, 09
 options, 11 sleep and 17 auto_os. Each is its read opcode without the top bit,
 with the fields at the same offsets as in the reply and a checksum in byte 7.
 09 sends OS, Fn index, mistouch, stability code and WASD swap together, so a
@@ -281,6 +281,12 @@ change must keep the others. 11 sends all four timers. The vendor lists this
 model's USB interface at 8000 Hz and offers all seven rates. It limits sleep to
 18 hours and offers no 2.4 GHz deep sleep, which is why that timer is only
 kept. The vendor allows 0 for sleep. Its meaning is unknown, so it is refused.
+On 2026-12-24 option-test on the real board changed, read back and undid
+Bluetooth sleep, OS, WASD swap and 8000 to 4000 Hz. The connection held and a
+full capture was unchanged afterwards. 17 did not take: 97 did not report the
+new value. The vendor never shows a control for it. Only read-back was tested,
+not what the settings do.
+
 A capture in Mac mode on 2026-12-23 showed options byte 1 as 1 and the
 checksum unchanged from the request.
 

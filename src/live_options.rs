@@ -1,6 +1,6 @@
-//! Polling rate, sleep timers, Windows/Mac mode, WASD swap and OS detection.
-//! Each lives in one of four registers. A write changes one field, keeps the
-//! rest of its register, and must leave the other registers and keymaps alone.
+//! Polling rate, sleep timers, Windows/Mac mode and WASD swap. Each lives in one
+//! of three registers. A write changes one field, keeps the rest of its
+//! register, and must leave the other registers and keymaps alone.
 use crate::live::Port;
 use crate::live_keymap::STUCK;
 use crate::snapshot::{Header, capture, parse_page};
@@ -22,6 +22,7 @@ enum Register {
     Rate,
     Options,
     Sleep,
+    /// Only watched. The board ignored its setter on 2026-12-24.
     AutoOs,
 }
 
@@ -65,12 +66,15 @@ fn seconds(page: &Page, timer: usize) -> u16 {
     u16::from_le_bytes([page[8 + timer * 2], page[9 + timer * 2]])
 }
 
-/// A checked 03, 09, 11 or 17 request. `new` is the only source.
+/// A checked 03, 09 or 11 request. `new` is the only source.
 pub struct OptionFrame([u8; 64]);
 
 impl OptionFrame {
     fn new(register: Register, wanted: &Page) -> Result<Self> {
         register.check(wanted)?;
+        if register == Register::AutoOs {
+            return Err(Error::other("This keyboard ignores the OS detection setting"));
+        }
         let mut out = *wanted;
         out[0] &= 0x7f;
         out[7] = !out[..7].iter().fold(0u8, |sum, &b| sum.wrapping_add(b));
@@ -97,7 +101,6 @@ pub enum Change {
     Rate(u8),
     Mac(bool),
     WasdSwap(bool),
-    AutoOs(bool),
     Sleep(Timer, u16),
 }
 
@@ -126,13 +129,12 @@ impl Change {
                 _ => return Err(Error::other("os takes windows or mac")),
             }),
             "wasd-swap" => Self::WasdSwap(switch()?),
-            "auto-os" => Self::AutoOs(switch()?),
             "sleep-bluetooth" => Self::Sleep(Timer::Bluetooth, minutes()?),
             "sleep-wireless" => Self::Sleep(Timer::Wireless, minutes()?),
             "deep-sleep-bluetooth" => Self::Sleep(Timer::BluetoothDeep, minutes()?),
             _ => {
                 return Err(Error::other(
-                    "Options: polling, os, wasd-swap, auto-os, sleep-bluetooth, \
+                    "Options: polling, os, wasd-swap, sleep-bluetooth, \
                      sleep-wireless, deep-sleep-bluetooth",
                 ));
             }
@@ -143,7 +145,6 @@ impl Change {
         match self {
             Self::Rate(_) => Register::Rate,
             Self::Mac(_) | Self::WasdSwap(_) => Register::Options,
-            Self::AutoOs(_) => Register::AutoOs,
             Self::Sleep(..) => Register::Sleep,
         }
     }
@@ -159,7 +160,6 @@ impl Change {
             Self::Rate(code) => out[2] = code,
             Self::Mac(on) => out[1] = on.into(),
             Self::WasdSwap(on) => out[5] = on.into(),
-            Self::AutoOs(on) => out[1] = on.into(),
             Self::Sleep(timer, minutes) => {
                 if !(1..=MAX_MINUTES).contains(&minutes) {
                     return Err(Error::other("Sleep time out of range"));
@@ -184,14 +184,60 @@ impl Change {
             Self::Rate(_) => format!("Polling {} Hz", 8000 >> page[2]),
             Self::Mac(_) => format!("OS {}", if page[1] == 1 { "Mac" } else { "Windows" }),
             Self::WasdSwap(_) => format!("WASD swap {}", on(page[5])),
-            Self::AutoOs(_) => format!("OS detection {}", on(page[1])),
             Self::Sleep(timer, _) => {
                 let s = seconds(page, timer as usize);
                 let name = ["Bluetooth sleep", "2.4 GHz sleep", "Bluetooth deep sleep"];
-                format!("{} {} min {} s", name[timer as usize], s / 60, s % 60)
+                let rest = if s % 60 == 0 { String::new() } else { format!(" {} s", s % 60) };
+                format!("{} {} min{rest}", name[timer as usize], s / 60)
             }
         }
     }
+}
+
+/// What the settings are now, for showing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Options([Page; 4]);
+
+impl Options {
+    fn page(&self, change: Change) -> &Page {
+        &self.0[change.register() as usize]
+    }
+
+    pub fn has(&self, change: Change) -> bool {
+        change.apply(self.page(change)).is_ok_and(|page| page == *self.page(change))
+    }
+
+    /// The setting in words, now and after the change.
+    pub fn preview(&self, change: Change) -> Result<(String, String)> {
+        let now = self.page(change);
+        Ok((change.describe(now), change.describe(&change.apply(now)?)))
+    }
+
+    /// Whole minutes, or None for a value this program does not write.
+    pub fn minutes(&self, timer: Timer) -> Option<u16> {
+        let s = seconds(&self.0[Register::Sleep as usize], timer as usize);
+        (s >= 60 && s % 60 == 0).then_some(s / 60)
+    }
+}
+
+/// Read only, and only the settings, so it is quick.
+pub fn read_options(dev: &mut impl Port) -> Result<Options> {
+    identity(dev.query([0x8f, 0, 0, 0, 0])?)?;
+    let first = read_registers(dev)?;
+    if read_registers(dev)? != first {
+        return Err(Error::other("Settings reads disagree"));
+    }
+    Ok(Options(first))
+}
+
+fn read_registers(dev: &mut impl Port) -> Result<[Page; 4]> {
+    let mut registers = [[0; 64]; 4];
+    for register in REGISTERS {
+        let page = dev.query(register.read())?;
+        register.check(&page)?;
+        registers[register as usize] = page;
+    }
+    Ok(registers)
 }
 
 /// The four registers, and everything else a write here must not touch.
@@ -203,12 +249,7 @@ struct State {
 
 impl State {
     fn read(dev: &mut impl Port) -> Result<Self> {
-        let mut registers = [[0; 64]; 4];
-        for register in REGISTERS {
-            let page = dev.query(register.read())?;
-            register.check(&page)?;
-            registers[register as usize] = page;
-        }
+        let registers = read_registers(dev)?;
         let mut others = vec![];
         for (name, op) in
             [("profile", 0x84), ("power", 0x85), ("debounce", 0x86), ("rgb", 0x87), ("side_rgb", 0x88)]
@@ -279,7 +320,7 @@ fn put_back(
         if result.is_ok() {
             return Ok(());
         }
-        for register in REGISTERS.into_iter().filter(|&r| r != changed) {
+        for register in REGISTERS.into_iter().filter(|&r| r != changed && r != Register::AutoOs) {
             let old = &before.registers[register as usize];
             if dev.query(register.read()).is_ok_and(|now| now != *old) {
                 dev.write_option(&OptionFrame::new(register, old)?)?;
@@ -411,11 +452,10 @@ pub fn option_test(
     let _ = writeln!(out, "Reading everything first. This takes about 20 seconds.");
     let (id, before) = preflight(dev)?;
     let all = everything(dev)?;
-    let [rate, options, sleep, auto] = &before.registers;
+    let [rate, options, sleep, _] = &before.registers;
     let minutes = seconds(sleep, 0) / 60;
     let changes = [
         Change::Sleep(Timer::Bluetooth, if minutes > 1 { minutes - 1 } else { minutes + 1 }),
-        Change::AutoOs(auto[1] == 0),
         Change::Mac(options[1] == 0),
         Change::WasdSwap(options[5] == 0),
         Change::Rate(if rate[2] < 6 { rate[2] + 1 } else { 5 }),
@@ -461,7 +501,7 @@ pub fn option_test(
     }
     if !failed.is_empty() {
         return Err(Error::other(format!(
-            "{} of 5 did not work, and all are undone: {}",
+            "{} of 4 did not work, and all are undone: {}",
             failed.len(),
             failed.join("; ")
         )));
@@ -491,8 +531,8 @@ mod tests {
         ignored: Vec<usize>,
         /// This write also changes something else.
         side_effect: Option<usize>,
-        /// Detection on also selects Mac, as a real board might.
-        detects: bool,
+        /// A polling write also selects Mac.
+        drags_os: bool,
         /// Gone from the bus after this many writes.
         unplugged_after: Option<usize>,
         /// This write also changes something only a full read shows.
@@ -536,7 +576,7 @@ mod tests {
             if let Some(r) = REGISTERS.into_iter().find(|r| r.read() == h) {
                 out = self.registers[r as usize];
                 if self.unstable && r == Register::Rate {
-                    out[2] = (self.reads % 2) as u8;
+                    self.registers[0][2] ^= 1;
                 }
             }
             Ok(out)
@@ -551,7 +591,7 @@ mod tests {
             }
             let r = REGISTERS.into_iter().find(|r| r.read()[0] == b[0] | 0x80).unwrap();
             self.registers[r as usize][r.fields()].copy_from_slice(&b[r.fields()]);
-            if self.detects && r == Register::AutoOs && b[1] == 1 {
+            if self.drags_os && r == Register::Rate && b[2] == 1 {
                 self.registers[1][1] = 1;
             }
             if self.side_effect == Some(n) {
@@ -603,7 +643,6 @@ mod tests {
             (["polling", "125"], 3, 2, &[6]),
             (["os", "mac"], 9, 1, &[1]),
             (["wasd-swap", "on"], 9, 5, &[1]),
-            (["auto-os", "on"], 0x17, 1, &[1]),
             (["sleep-bluetooth", "5"], 0x11, 8, &[0x2c, 1]),
             (["sleep-wireless", "1080"], 0x11, 10, &[0x20, 0xfd]),
             (["deep-sleep-bluetooth", "30"], 0x11, 12, &[8, 7]),
@@ -630,6 +669,23 @@ mod tests {
     }
 
     #[test]
+    fn options_show_what_the_board_has() {
+        let mut dev = sim();
+        let now = read_options(&mut dev).unwrap();
+        assert!(now.has(Change::Rate(0)) && !now.has(Change::Rate(1)));
+        assert!(now.has(Change::Mac(false)) && now.has(Change::Sleep(Timer::BluetoothDeep, 28)));
+        assert_eq!(now.minutes(Timer::Wireless), Some(2));
+        let (old, new) = now.preview(Change::Rate(3)).unwrap();
+        assert_eq!((old.as_str(), new.as_str()), ("Polling 8000 Hz", "Polling 1000 Hz"));
+        assert!(now.preview(Change::Sleep(Timer::Bluetooth, 29)).is_err());
+        dev.registers[2][8] = 0x79;
+        assert_eq!(read_options(&mut dev).unwrap().minutes(Timer::Bluetooth), None);
+        assert!(read_options(&mut Sim { unstable: true, ..sim() }).is_err());
+        // The one the board ignored can no longer be sent.
+        assert!(OptionFrame::new(Register::AutoOs, &dev.registers[3]).is_err());
+    }
+
+    #[test]
     fn odd_arguments_and_values_are_refused() {
         for (name, value) in [
             ("polling", "3000"),
@@ -637,7 +693,7 @@ mod tests {
             ("polling", "0"),
             ("os", "linux"),
             ("wasd-swap", "1"),
-            ("auto-os", ""),
+            ("auto-os", "on"),
             ("sleep-bluetooth", "0"),
             ("sleep-bluetooth", "1081"),
             ("sleep-wireless", "+5"),
@@ -689,9 +745,9 @@ mod tests {
         let error = set(&mut dev, Change::Mac(true), None).0.unwrap_err().to_string();
         assert!(error.contains("debounce") && error.contains(STUCK), "{error}");
 
-        // Detection moved the OS too. Both must come back.
-        let mut dev = Sim { detects: true, ..sim() };
-        let error = set(&mut dev, Change::AutoOs(true), None).0.unwrap_err().to_string();
+        // The OS moved too. Both must come back.
+        let mut dev = Sim { drags_os: true, ..sim() };
+        let error = set(&mut dev, Change::Rate(1), None).0.unwrap_err().to_string();
         assert!(error.contains("options") && error.contains("back and verified"), "{error}");
         assert_eq!(dev.registers, sim().registers);
 
@@ -705,7 +761,7 @@ mod tests {
         let mut dev = sim();
         let good = set(&mut dev, Change::Mac(true), None).1.unwrap();
         // A later change to another register survives the restore.
-        set(&mut dev, Change::AutoOs(true), None).0.unwrap();
+        set(&mut dev, Change::Sleep(Timer::Bluetooth, 5), None).0.unwrap();
         for (key, value) in [
             ("kind", json!("rgb_original")),
             ("identity", json!(null)),
@@ -722,27 +778,27 @@ mod tests {
         assert!(option_restore(&mut dev, &file, |_| (), &mut vec![]).is_err());
         assert_eq!(dev.writes.len(), 2);
         option_restore(&mut dev, &good, |_| (), &mut vec![]).unwrap();
-        assert_eq!((dev.registers[1][1], dev.registers[3][1]), (0, 1));
+        assert_eq!((dev.registers[1][1], dev.registers[2][8]), (0, 0x2c));
     }
 
     #[test]
-    fn test_tries_five_and_leaves_no_trace() {
+    fn test_tries_four_and_leaves_no_trace() {
         let mut dev = sim();
         let (result, out) = test(&mut dev);
         result.unwrap();
-        assert_eq!((dev.registers.clone(), out.matches("Passed").count()), (sim().registers, 5));
+        assert_eq!((dev.registers.clone(), out.matches("Passed").count()), (sim().registers, 4));
         let ops: Vec<_> = dev.writes.iter().map(|w| w[0]).collect();
-        assert_eq!(ops, [0x11, 0x11, 0x17, 0x17, 9, 9, 9, 9, 3, 3]);
+        assert_eq!(ops, [0x11, 0x11, 9, 9, 9, 9, 3, 3]);
 
         // One that is ignored is named, and the rest still run.
         let mut dev = Sim { ignored: vec![5], ..sim() };
         let (result, out) = test(&mut dev);
-        assert!(result.unwrap_err().to_string().contains("1 of 5"));
-        assert_eq!((dev.registers.clone(), out.matches("Passed").count()), (sim().registers, 4));
+        assert!(result.unwrap_err().to_string().contains("1 of 4"));
+        assert_eq!((dev.registers.clone(), out.matches("Passed").count()), (sim().registers, 3));
 
         // An undo that fails stops at once, and the saved file can finish it,
         // whichever setting it was.
-        for stuck in [2, 4, 6, 8, 10] {
+        for stuck in [2, 4, 6, 8] {
             let mut dev = Sim { ignored: vec![stuck, stuck + 1], ..sim() };
             let mut saved = Value::Null;
             let keep = |v: &Value| {

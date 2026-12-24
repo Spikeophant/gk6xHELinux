@@ -310,7 +310,7 @@ fn main() -> Result<()> {
                 Ok(())
             };
             live_options::option_test(&mut dev, keep, std::thread::sleep, &mut io::stdout())?;
-            println!("All five settings can be written. Everything is as it was.");
+            println!("All four settings can be written. Everything is as it was.");
         }
         [cmd, path] if cmd == "theme-restore" => {
             let file = serde_json::from_slice(&fs::read(path)?)?;

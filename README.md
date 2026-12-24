@@ -167,7 +167,8 @@ saved ones.
 
 ## Change other settings
 
-Close other configurators first, and run the test once before the rest.
+The window's Settings tab offers these too. Close other configurators first,
+and on a new keyboard run the test once before the rest.
 
 ```fish
 target/debug/gk68 option-test --write
@@ -180,14 +181,14 @@ target/debug/gk68 option-restore ~/.local/state/gk68/option-1234567890123.json
 | `polling` | 125, 250, 500, 1000, 2000, 4000 or 8000 Hz |
 | `os` | `windows` or `mac`, which picks the Fn map |
 | `wasd-swap` | `on` or `off`, meant to trade W A S D with the arrows |
-| `auto-os` | `on` or `off`, meant to detect the system |
 | `sleep-bluetooth`, `sleep-wireless`, `deep-sleep-bluetooth` | 1 to 1080 minutes |
 
-`option-test` makes a small change to each of the five kinds, checks it and
+`option-test` makes a small change to each of the four kinds, checks it and
 puts it back. It compares everything a snapshot covers before and after, so it
 takes about a minute. `option-set` saves the old value, writes one setting and
 checks the settings, the main keys and both Fn maps. If anything else changed,
-it undoes itself. `polling` and `wasd-swap on` also ask you to type a phrase.
+it undoes itself. `polling` and `wasd-swap on` also ask you to type a phrase. OS detection is missing because the keyboard
+ignored it.
 
 ## Set all keys to mechanical
 
