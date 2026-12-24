@@ -324,7 +324,9 @@ byte-identical to the request, so off and unsupported cannot be told apart.
 14 and 0f have never been sent. They show that the firmware family has host-driven lighting
 state outside our captures.
 
-### Key assignment writes (vendor code only, never sent)
+### Key assignment writes
+
+The one-key 0a form is confirmed live. The other two are vendor code only.
 
 - One key: 0a layer slot 00 00 01 bank, byte 7 checksum, four assignment bytes
   at 8 to 11 (setKeyConfigSimple). The caller can clear byte 5. Its meaning is
@@ -338,6 +340,11 @@ capture all four layers hold the same 74 entries, equal to the vendor default,
 and layer 0 is active according to a provisional profile read. The one-key form
 of 65 had an unexpected side effect on other slots, so the first 0a write should
 go to an unused layer and be followed by a check of all layers and both Fn maps.
+
+Result on 2026-12-23: key-test set Caps Lock to Esc on layer 3 and back. Both
+writes read back exactly, with no change on any other layer or Fn map. A full
+snapshot afterwards matched the one from before in all 96 groups. Layer 0 and
+the effect of a remap on typing are not yet tested.
 
 ### Switch stability
 
@@ -449,4 +456,4 @@ There is no verified read path for dynamic RGB frames or for selecting
 inactive magnetic profiles without changing state. These gaps, unverified
 macro tails, ambiguous settings and lack of a tested restore prevent
 claiming a complete recovery image. All writes except main RGB, picture slot 4,
-debounce, switch types and key-test on layer 3 remain disabled.
+debounce, switch types and single keys on layers 0 and 3 remain disabled.

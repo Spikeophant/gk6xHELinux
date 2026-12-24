@@ -73,7 +73,7 @@ unsafe extern "C" {
 }
 
 /// Asks for typed text. False on anything else, or when time runs out.
-fn confirm_typed(text: &str, seconds: u64, check: fn(&str) -> bool) -> Result<bool> {
+fn confirm_typed(text: &str, seconds: u64, check: impl Fn(&str) -> bool) -> Result<bool> {
     println!("On the GK68, type  {text}  then Enter within {seconds} seconds to keep this.");
     println!("Do nothing, or press Enter alone, to undo it.");
     // Drop anything typed before the change. 0 is stdin and TCIFLUSH on Linux.
@@ -301,6 +301,32 @@ fn main() -> Result<()> {
         [cmd, path, rest @ ..] if cmd == "keymap" => {
             print!("{}", keymap::preview(&load(path)?, rest)?);
         }
+        [cmd, rest @ ..] if cmd == "key-set" && !rest.is_empty() => {
+            let changes = keymap::parse_changes(rest)?;
+            if !io::stdin().is_terminal() {
+                return Err(io::Error::other("key-set must run in a terminal"));
+            }
+            let path = backup_path("keymap")?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Undo with  gk68 key-restore {path}");
+                Ok(())
+            };
+            live_keymap::key_set(
+                &mut dev,
+                &changes,
+                keep,
+                |text| confirm_typed(text, 60, |line| live_switch::same_typed(line, text)),
+                std::thread::sleep,
+                &mut io::stdout(),
+            )?;
+        }
+        [cmd, path] if cmd == "key-restore" => {
+            let file = serde_json::from_slice(&fs::read(path)?)?;
+            let mut dev = Device::open(&discover()?)?;
+            live_keymap::key_restore(&mut dev, &file, std::thread::sleep, &mut io::stdout())?;
+        }
         [cmd, flag] if cmd == "key-test" && flag == "--write" => {
             let path = backup_path("keymap")?;
             let mut dev = Device::open(&discover()?)?;
@@ -473,7 +499,8 @@ fn main() -> Result<()> {
                  | debounce-set 0-10 | debounce-restore FILE \
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
-                 | keymap FILE [--layer 0-3] KEY=ACTION... | key-test --write",
+                 | keymap FILE [--layer 0-3] KEY=ACTION... | key-test --write \
+                 | key-set KEY=ACTION... | key-restore FILE",
             ));
         }
     }

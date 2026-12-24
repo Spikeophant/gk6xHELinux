@@ -12,8 +12,9 @@ const PROTECTED: [u32; 2] = [0x0000_2800, 0x0a01_0000];
 const NO_KEY: usize = 85;
 /// Media keys as sent on the wire: next, previous, play/pause, mute, up, down.
 const MEDIA: [u32; 6] = [0xb5, 0xb6, 0xcd, 0xe2, 0xe9, 0xea];
-/// The only layer that may be written for now. Layer 0 is the one in use.
+/// Unused, so key-test writes here. key-set writes layer 0, the one in use.
 pub const TEST_LAYER: u8 = 3;
+pub const MAIN_LAYER: u8 = 0;
 
 /// Empty, one plain key or modifier, or one media key.
 fn actions() -> impl Iterator<Item = u32> {
@@ -22,7 +23,7 @@ fn actions() -> impl Iterator<Item = u32> {
     std::iter::once(0).chain(plain.map(|n: u32| n << 8)).chain(media)
 }
 
-fn is_target(i: usize) -> bool {
+pub fn is_target(i: usize) -> bool {
     i <= 92 && i != NO_KEY && BASE[i] != 0 && !PROTECTED.contains(&BASE[i])
 }
 
@@ -79,13 +80,41 @@ fn parse_change(text: &str) -> Result<(usize, u32)> {
     Ok((target(key)?, action(value)?))
 }
 
+/// At least one change, and no key twice.
+pub fn parse_changes(args: &[String]) -> Result<Vec<(usize, u32)>> {
+    let mut changes: Vec<(usize, u32)> = vec![];
+    for text in args {
+        let (i, value) = parse_change(text)?;
+        if changes.iter().any(|c| c.0 == i) {
+            return Err(Error::other(format!("{} is listed twice", position(i))));
+        }
+        changes.push((i, value));
+    }
+    if changes.is_empty() {
+        return Err(Error::other("Expected at least one KEY=ACTION"));
+    }
+    Ok(changes)
+}
+
+/// Something to type that uses none of the changed keys.
+pub fn phrase(changed: &[usize]) -> Result<&'static str> {
+    let free = |c: char| {
+        let name = if c == ' ' { "Space".into() } else { c.to_string() };
+        target(&name).is_ok_and(|i| !changed.contains(&i))
+    };
+    let mut choices = ["quick brown fox", "keep it", "yes", "good", "map", "1234", "5678"].iter();
+    choices.find(|p| p.chars().all(free)).copied().ok_or_else(|| {
+        Error::other("Too many letters change at once to confirm by typing. Change fewer keys")
+    })
+}
+
 /// A one-key 0a request. The private field makes `new` the only source.
 pub struct KeyFrame([u8; 64]);
 
 impl KeyFrame {
     pub fn new(layer: u8, i: usize, value: u32) -> Result<Self> {
-        if layer != TEST_LAYER {
-            return Err(Error::other("Only the unused layer 3 may be written"));
+        if layer != TEST_LAYER && layer != MAIN_LAYER {
+            return Err(Error::other("Only layers 0 and 3 may be written"));
         }
         if !is_target(i) || !actions().any(|v| v == value) {
             return Err(Error::other("Key or action not allowed"));
@@ -110,26 +139,18 @@ pub fn preview(s: &Snapshot, args: &[String]) -> Result<String> {
         }
         rest => (0, rest),
     };
-    if changes.is_empty() {
-        return Err(Error::other("Usage: gk68 keymap FILE [--layer 0-3] KEY=ACTION..."));
-    }
+    let changes = parse_changes(changes)?;
     let data = &s.reports[&format!("layer{layer}_bank0")];
     let mut out = format!("Layer {layer}   offline preview, nothing is sent\n");
-    let mut seen = vec![];
     let mut after: Vec<u32> = (0..128).map(|i| slot(data, i)).collect();
-    for text in changes {
-        let (i, value) = parse_change(text)?;
-        if seen.contains(&i) {
-            return Err(Error::other(format!("{} is listed twice", position(i))));
-        }
-        seen.push(i);
+    for &(i, value) in &changes {
         let same = if after[i] == value { "   (no change)" } else { "" };
         let from = binding(after[i]);
         writeln!(out, "  {:<14} {from} -> {}{same}", position(i), binding(value)).unwrap();
         after[i] = value;
     }
     // Say so when a change leaves a function with no key at all.
-    for i in seen {
+    for (i, _) in changes {
         let lost = slot(data, i);
         if lost != 0 && !after.contains(&lost) {
             writeln!(out, "  Note: no key on this layer sends {} any more", binding(lost)).unwrap();
@@ -189,7 +210,10 @@ mod tests {
         assert_eq!(f.bytes()[..12], [0x0a, 3, 3, 0, 0, 1, 0, 0xee, 0, 0, 0x29, 0]);
         assert!(f.bytes()[12..].iter().all(|&b| b == 0));
         for (layer, i, value) in [
-            (0, 3, 0x2900),
+            (1, 3, 0x2900),
+            (2, 3, 0x2900),
+            (0, 81, 0x2900),
+            (0, 65, 0x2900),
             (4, 3, 0x2900),
             (3, 81, 0x2900),
             (3, 65, 0x2900),
@@ -201,6 +225,16 @@ mod tests {
         ] {
             assert!(KeyFrame::new(layer, i, value).is_err(), "{layer} {i} {value:x}");
         }
+    }
+
+    #[test]
+    fn phrase_avoids_changed_keys() {
+        assert_eq!(phrase(&[3, 92]).unwrap(), "quick brown fox");
+        let q = target("q").unwrap();
+        assert_eq!(phrase(&[q]).unwrap(), "keep it");
+        assert_eq!(phrase(&[target("space").unwrap()]).unwrap(), "yes");
+        let all: Vec<_> = (0..128).filter(|&i| is_target(i)).collect();
+        assert!(phrase(&all).is_err());
     }
 
     #[test]

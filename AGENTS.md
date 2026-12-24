@@ -25,8 +25,8 @@ with evidence, distinguishing vendor code from actual wired observations.
 - Write values come from typed arguments, theme files, vendor defaults, or
   intact files our own commands saved from a live read of this model and
   firmware. Snapshots never supply them.
-- Current limits: 0c writes picture slot 4 only. 0a writes layer 3 only, until
-  key-test passes live. Enter and Fn are never remapped. 65 writes only the
+- Current limits: 0c writes picture slot 4 only. 0a writes single keys on
+  layer 0, and on layer 3 for key-test, which passed live on 2026-12-23. Enter and Fn are never remapped. 65 writes only the
   switch type. switch-set is retired in favor of switch-all.
 - Match the exact USB interface and feature descriptor. Confirm identity before
   settings reads. Never select by hidraw number alone.

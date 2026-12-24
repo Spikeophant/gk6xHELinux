@@ -96,12 +96,16 @@ pub const PHRASE: &str = "quick brown fox";
 
 /// Compares with the phrase, ignoring repeats because keys may still bounce.
 pub fn confirms_phrase(line: &str) -> bool {
+    same_typed(line, PHRASE)
+}
+
+pub fn same_typed(line: &str, phrase: &str) -> bool {
     let squeeze = |text: &str| {
         let mut chars: Vec<char> = text.trim().to_lowercase().chars().collect();
         chars.dedup();
         chars
     };
-    squeeze(line) == squeeze(PHRASE)
+    squeeze(line) == squeeze(phrase)
 }
 
 pub fn parse_args(key: &str, kind: &str) -> Result<u8> {

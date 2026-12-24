@@ -2,8 +2,8 @@
 
 The Rust CLI targets the Skyloong GK68 (model 2967, USB version 0x0405).
 It can change the main lighting, custom picture slot 4, the debounce
-value the stored switch types and one key on unused
-layer 3, nothing else. Build with Rust 2024 (rustc 1.88+)
+value the stored switch types and key assignments,
+nothing else. Build with Rust 2024 (rustc 1.88+)
 and Fedora hidapi (`libhidapi-hidraw.so.0`).
 
 ## Inspect a saved snapshot
@@ -91,15 +91,23 @@ difference.
 
 ## Reprogram keys
 
-Only the preview works on real layers so far. It is offline and sends nothing.
+`keymap` is an offline preview. `key-set` changes the keyboard. Close other
+configurators first.
 
 ```fish
 target/debug/gk68 keymap backups/after-replug.json caps=esc "knob press=play"
-target/debug/gk68 key-test --write
+target/debug/gk68 key-set caps=esc "knob press=play"
+target/debug/gk68 key-restore ~/.local/state/gk68/keymap-1234567890123.json
 ```
 
+`key-set` changes layer 0, the one in use. It saves every keymap, writes, and
+checks all layers and both Fn maps. It then asks you to type a phrase that uses
+none of the changed keys, and puts the old keys back if you do not within 60
+seconds. Do not press Ctrl+C or unplug the keyboard at that prompt.
+`key-restore` returns layer 0 to the saved keys.
+
 Actions are plain keys, modifiers, media keys and `none`. Enter and Fn cannot be
-changed. `key-test` checks the write command: it sets Caps Lock to Esc on unused
+changed. `key-test --write` checks the write command: it sets Caps Lock to Esc on unused
 layer 3, checks all four layers and both Fn maps, and puts it back.
 
 ## Set all keys to mechanical
