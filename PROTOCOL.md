@@ -142,13 +142,35 @@ bundle, v4 applies this divisor to the top dead zone and uses the DKS
 threshold directly. Decoded distances are configured values inferred
 from the driver's logic. No physical travel measurements were made.
 
+### Observed OS toggle
+
+Two schema 2 captures on 2026-12-23, taken around the keyboard's own Fn+E
+shortcut (Mac mode in the vendor Fn map), with no writes from this CLI.
+Reply 89 changed from 89 00 to 89 01 at byte 1. This confirms that 89
+returns device state and supports the v4 meaning of byte 1 for Windows 0
+and Mac 1. Values 2 and 3 and bytes 2 through 5 remain untested.
+
+Byte 7 of the Mac reply is still 76, the request checksum, which is not
+a valid checksum for the changed reply. The firmware appears to overwrite
+fields in the request buffer and return it (inference). A supported read of
+an all-zero setting would then look like an echo. That explains the
+ambiguity but does not validate the other provisional reads. Undocumented
+reply bytes may be request residue.
+
+The top_deadzone array also changed at unmapped slot 126: 77 in both
+earlier captures, 63 in the Windows capture, 77 in the Mac capture. Slot 127
+stayed 01. The 63 capture was also Windows mode, like the earlier 77 ones,
+so OS mode does not explain it. Meaning unknown. Do not treat these two
+bytes as settings or restore them. A change between passes would make a
+snapshot fail, which is intended.
+
 ### Live verification and remaining gaps
 
 The expanded GK68 capture has 409 reports plus identity per pass. All
 146 original reports and identity matched. The two passes agreed on all
 groups. The profile, rate, power, debounce, options, auto_os, features and
 rf replies are byte-identical to their requests. A value such as 8000 Hz
-is therefore provisional. Keymaps contain zero macro references, yet the
+is therefore provisional. The later OS toggle above resolves options only. Keymaps contain zero macro references, yet the
 slot reads include nonuniform data. Treat the backup as private.
 
 No stored calibration getter was confirmed. v4's calibration loop uses
