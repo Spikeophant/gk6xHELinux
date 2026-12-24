@@ -1,7 +1,8 @@
 # GK68 wired inspection
 
 The Rust CLI targets the Skyloong GK68 (model 2967, USB version 0x0405).
-It can change the main lighting and custom picture slot 4, nothing else. Build with Rust 2024 (rustc 1.88+)
+It can change the main lighting, custom picture slot 4, the debounce
+value and the switch type of the I key, nothing else. Build with Rust 2024 (rustc 1.88+)
 and Fedora hidapi (`libhidapi-hidraw.so.0`).
 
 ## Inspect a saved snapshot
@@ -55,6 +56,50 @@ to send either one. Flags: `--mode NAME`, `--speed 0-4`, `--brightness 0-4`,
 `--option N`, and one of `--color RRGGBB`, `--raw-color RRGGBB` or `--dazzle`. An unknown mode name
 lists the valid ones. Unspecified fields keep the snapshot's values, except
 that a mode change resets the option.
+
+## Check for double presses
+
+```fish
+target/debug/gk68 chatter 120
+```
+
+`chatter` listens to ordinary key events while you type and reports keys that
+were pressed again within 40 ms of release, faster than a deliberate double
+tap. It shows the key, the gap and the previous hold time, and stores no typed
+text. It needs membership of the `input` group and never opens the vendor
+interface.
+
+## Change the debounce value
+
+These change the keyboard. Close other configurators first.
+
+```fish
+target/debug/gk68 debounce-set 5
+target/debug/gk68 debounce-restore ~/.local/state/gk68/debounce-1234567890123.json
+```
+
+`debounce-set` takes 0 to 10, saves the old value, writes once and reads it
+back. The vendor app does not offer debounce for this model, so the keyboard
+may ignore it. Measure with `chatter` before and after. The unit is not
+confirmed. A value of 0 cannot be told from an echoed request, so it is always
+shown as provisional.
+
+## Try the mechanical switch type on I
+
+An experiment for boards with mechanical switches. It changes the stored type
+of the I key only. Close other configurators first.
+
+```fish
+target/debug/gk68 switch-set I mechanical
+target/debug/gk68 switch-restore ~/.local/state/gk68/switch-1234567890123.json
+```
+
+`switch-set` saves every per-key switch setting, writes once and checks that
+nothing else changed. It then asks you to type `i` and Enter on the GK68. If
+you do not within 30 seconds, it puts the old type back. Do not press Ctrl+C or
+unplug the keyboard at that prompt, because then nothing undoes the change. If
+I stops working later, paste the printed restore command with the mouse. The
+effect on calibration is unknown, and calibration cannot be backed up.
 
 ## Change the lighting
 

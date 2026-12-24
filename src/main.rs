@@ -1,7 +1,10 @@
+mod chatter;
 mod decode;
 mod diff;
 mod layout;
 mod live;
+mod live_debounce;
+mod live_switch;
 mod live_theme;
 mod rgb;
 mod snapshot;
@@ -61,6 +64,29 @@ unsafe extern "C" {
     fn hid_close(dev: *mut c_void);
     fn hid_send_feature_report(dev: *mut c_void, buf: *const u8, len: usize) -> c_int;
     fn hid_get_feature_report(dev: *mut c_void, buf: *mut u8, len: usize) -> c_int;
+}
+
+unsafe extern "C" {
+    fn tcflush(fd: c_int, queue: c_int) -> c_int;
+}
+
+/// Asks for a typed i. False on anything else, or after 30 seconds.
+fn confirm_i_key() -> Result<bool> {
+    println!("On the GK68, type  i  then Enter within 30 seconds to keep this.");
+    println!("Do nothing, or press Enter alone, to undo it.");
+    // Drop anything typed before the change. 0 is stdin and TCIFLUSH on Linux.
+    if unsafe { tcflush(0, 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = tx.send(io::stdin().read_line(&mut line).map(|_| line));
+    });
+    match rx.recv_timeout(Duration::from_secs(30)) {
+        Ok(line) => Ok(live_switch::confirms(&line?)),
+        Err(_) => Ok(false),
+    }
 }
 
 struct Device(*mut c_void);
@@ -135,10 +161,18 @@ impl live::Port for Device {
     fn write_picture(&mut self, frame: &theme::PictureFrame) -> Result<()> {
         self.send(frame.bytes())
     }
+
+    fn write_debounce(&mut self, frame: &live_debounce::DebounceFrame) -> Result<()> {
+        self.send(frame.bytes())
+    }
+
+    fn write_switch(&mut self, frame: &live_switch::SwitchFrame) -> Result<()> {
+        self.send(frame.bytes())
+    }
 }
 
 impl Device {
-    /// Private to the two setters above. Callers never supply raw bytes.
+    /// Private to the setters above. Callers never supply raw bytes.
     fn send(&self, bytes: &Page) -> Result<()> {
         let mut request = [0u8; 65];
         request[1..].copy_from_slice(bytes);
@@ -228,6 +262,18 @@ fn main() -> Result<()> {
                 identity(Device::open(&discover()?)?.query([0x8f, 0, 0, 0, 0])?)?
             );
         }
+        [cmd, rest @ ..] if cmd == "chatter" && rest.len() <= 1 => {
+            let seconds = match rest {
+                [text] => text.parse().ok().filter(|n| (1..=3600).contains(n)),
+                _ => Some(60),
+            }
+            .ok_or_else(|| io::Error::other("chatter takes 1 to 3600 seconds"))?;
+            println!("Listening for {seconds} seconds. Type normally, but no passwords.");
+            print!(
+                "{}",
+                chatter::run(&discover()?.1, Duration::from_secs(seconds))?
+            );
+        }
         [cmd] if cmd == "dynamic-light" => {
             let dev = Device::open(&discover()?)?;
             identity(dev.query([0x8f, 0, 0, 0, 0])?)?;
@@ -305,6 +351,59 @@ fn main() -> Result<()> {
                 &mut io::stdout(),
             )?;
         }
+        [cmd, key, kind] if cmd == "switch-set" => {
+            let kind = live_switch::parse_args(key, kind)?;
+            if !io::stdin().is_terminal() {
+                return Err(io::Error::other("switch-set must run in a terminal"));
+            }
+            let path = backup_path("switch")?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Undo with  gk68 switch-restore {path}");
+                Ok(())
+            };
+            live_switch::switch_set(
+                &mut dev,
+                kind,
+                keep,
+                confirm_i_key,
+                std::thread::sleep,
+                &mut io::stdout(),
+            )?;
+        }
+        [cmd, path] if cmd == "switch-restore" => {
+            let file = serde_json::from_slice(&fs::read(path)?)?;
+            let mut dev = Device::open(&discover()?)?;
+            live_switch::switch_restore(&mut dev, &file, std::thread::sleep, &mut io::stdout())?;
+        }
+        [cmd, value] if cmd == "debounce-set" => {
+            let value = live_debounce::parse_value(value)?;
+            let path = backup_path("debounce")?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Undo with  gk68 debounce-restore {path}");
+                Ok(())
+            };
+            live_debounce::debounce_set(
+                &mut dev,
+                value,
+                keep,
+                std::thread::sleep,
+                &mut io::stdout(),
+            )?;
+        }
+        [cmd, path] if cmd == "debounce-restore" => {
+            let file = serde_json::from_slice(&fs::read(path)?)?;
+            let mut dev = Device::open(&discover()?)?;
+            live_debounce::debounce_restore(
+                &mut dev,
+                &file,
+                std::thread::sleep,
+                &mut io::stdout(),
+            )?;
+        }
         [cmd, path] if cmd == "theme-restore" => {
             let file = serde_json::from_slice(&fs::read(path)?)?;
             let mut dev = Device::open(&discover()?)?;
@@ -324,10 +423,12 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(io::Error::other(
-                "Usage: gk68 scan | identity | dynamic-light | snapshot FILE | decode FILE [--all] \
+                "Usage: gk68 scan | identity | dynamic-light | chatter [SECONDS] | snapshot FILE | decode FILE [--all] \
                  | diff OLD NEW | rgb FILE [CHANGES] | rgb-test NEW_FILE --write \
                  | rgb-set CHANGES | rgb-restore FILE | theme FILE [--slot 0-4] \
-                 | theme-set FILE [--brightness 1-4] | theme-restore SAVED_FILE",
+                 | theme-set FILE [--brightness 1-4] | theme-restore SAVED_FILE \
+                 | debounce-set 0-10 | debounce-restore FILE \
+                 | switch-set I mechanical|magnetic | switch-restore FILE",
             ));
         }
     }

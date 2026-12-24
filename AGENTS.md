@@ -17,10 +17,19 @@ with evidence, distinguishing vendor code from actual wired observations.
   twice first and verify all five after. theme-set saves them before writing.
   Both may also send 07 to show slot 4 or to return to the saved lighting.
   Slots 0 to 3 are never written. The owner runs these too. Agents do not.
+- The owner approved opcode 06 (debounce) on 2026-12-23, values 0 to 10 only, sent
+  by debounce-set and debounce-restore as a DebounceFrame. debounce-set saves
+  the old value before one write. The owner runs these too. Agents do not.
+- The owner approved opcode 65 on 2026-12-23 for the switch type (fc) of the I key
+  only, slot 50, values 0 and 7, sent by switch-set and switch-restore as a
+  SwitchFrame. switch-set saves all per-key switch settings first, checks them
+  all after, and undoes the change unless an i is typed. Any other key,
+  parameter or the all-keys form needs new approval. The owner runs these too.
+  Agents do not.
 - The owner approved the 94 read (dynamic-light command) on 2026-12-23. Its
   setter 14 and the color stream 0f are not approved.
 - Never flash, enter bootloader, reset, pair,
-  probe unknown opcodes or replay browser initialization. No raw command console.
+  calibrate (1c, 1e), probe unknown opcodes or replay browser initialization. No raw command console.
 - Match the exact USB interface and feature descriptor. Confirm identity before
   settings reads. Never select by hidraw number alone.
 - Keep original captures private, immutable by convention and outside git.

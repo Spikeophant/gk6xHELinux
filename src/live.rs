@@ -2,6 +2,8 @@
 //! Restore values come from a fresh read, or from a file saved here from one.
 //! Snapshot files are never accepted.
 use crate::decode::lights;
+use crate::live_debounce::DebounceFrame;
+use crate::live_switch::SwitchFrame;
 use crate::rgb::{Changes, Frame, Mode, apply, current};
 use crate::theme::PictureFrame;
 use crate::snapshot::{Header, parse_page};
@@ -21,6 +23,8 @@ pub trait Port {
     fn query(&mut self, header: Header) -> Result<Page>;
     fn write_rgb(&mut self, frame: &Frame) -> Result<()>;
     fn write_picture(&mut self, frame: &PictureFrame) -> Result<()>;
+    fn write_debounce(&mut self, frame: &DebounceFrame) -> Result<()>;
+    fn write_switch(&mut self, frame: &SwitchFrame) -> Result<()>;
 }
 
 fn read_rgb(dev: &mut impl Port) -> Result<Page> {
@@ -284,6 +288,14 @@ mod tests {
 
         fn write_picture(&mut self, _: &PictureFrame) -> Result<()> {
             panic!("RGB commands must not write pictures");
+        }
+
+        fn write_switch(&mut self, _: &SwitchFrame) -> Result<()> {
+            panic!("RGB commands must not write switch types");
+        }
+
+        fn write_debounce(&mut self, _: &DebounceFrame) -> Result<()> {
+            panic!("RGB commands must not write debounce");
         }
 
         fn write_rgb(&mut self, frame: &Frame) -> Result<()> {

@@ -183,6 +183,8 @@ pub fn theme_restore(
 mod tests {
     use super::*;
     use crate::snapshot::Header;
+    use crate::live_debounce::DebounceFrame;
+    use crate::live_switch::SwitchFrame;
     use crate::theme::PictureFrame;
     use serde_json::json;
 
@@ -263,6 +265,14 @@ mod tests {
                 self.rgb = frame.bytes()[1..8].try_into().unwrap();
             }
             Ok(())
+        }
+
+        fn write_switch(&mut self, _: &SwitchFrame) -> Result<()> {
+            panic!("theme commands must not write switch types");
+        }
+
+        fn write_debounce(&mut self, _: &DebounceFrame) -> Result<()> {
+            panic!("theme commands must not write debounce");
         }
 
         fn write_picture(&mut self, frame: &PictureFrame) -> Result<()> {
@@ -438,6 +448,12 @@ mod tests {
                 }
                 fn write_rgb(&mut self, f: &Frame) -> Result<()> {
                     self.0.write_rgb(f)
+                }
+                fn write_switch(&mut self, f: &SwitchFrame) -> Result<()> {
+                    self.0.write_switch(f)
+                }
+                fn write_debounce(&mut self, f: &DebounceFrame) -> Result<()> {
+                    self.0.write_debounce(f)
                 }
                 fn write_picture(&mut self, f: &PictureFrame) -> Result<()> {
                     if self.1.get() && !*self.2 {

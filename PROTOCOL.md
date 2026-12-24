@@ -324,6 +324,58 @@ byte-identical to the request, so off and unsupported cannot be told apart.
 14 and 0f have never been sent. They show that the firmware family has host-driven lighting
 state outside our captures.
 
+### Switch stability
+
+All 68 keys hold actuation 200 and release 280, 2.0 and 2.8 mm. The v4 bundle
+uses the same pair as its fallback defaults, so this is stock. Release is
+therefore probably measured from the bottom of travel, but no source states
+that. Mistouch prevention (options byte 3) and RT stability (byte 4, percent
+divided by 25) read as 0. The vendor describes both as adding stability at the
+bottom of travel, RT stability at the cost of delay. Debounce (86) also reads
+0, but its reply cannot be told from an echo.
+
+The owner's board has mechanical switches fitted, yet every key reads switch type
+0, a magnetic type. Type 7 is the vendor's mechanical entry and is listed as
+supported for model 2967. The keys work anyway, so the firmware may detect
+mechanical switches itself. What the stored type changes is unknown.
+
+Two setters are relevant. Only debounce has been sent. Debounce is 06 value with the
+byte 7 checksum. The vendor gives several mechanical-only models a default of
+10 and lists none for this one, which hides the control in its app. A related
+board limits the control to 1–10. The unit is unconfirmed. Switch type is 65 fc
+01 page last with the byte 7 checksum and 56 data bytes per page, one byte per
+matrix slot. Its effect on calibration, which cannot be backed up, is unknown.
+
+Baseline on 2026-12-23, gk68 chatter 120 during normal typing: 962 presses, 9
+suspected doubles. O 3, I 2, A 2, P 1, S 1. Every gap was 0.5 to 3.0 ms after a
+normal hold of 56 to 123 ms. That is contact bounce on release, too fast for a
+finger. It suggests no effective debounce at this scale. For a comparable run
+after a change, 0 suspects counts as fixed, 1 or 2 as improved and 3 or more as
+no clear effect.
+
+Result: debounce-set 5 changed the 86 reply from 0 to 5 at byte 1 and a later
+capture still reads 5. This confirms opcode 06 and that 86 returns stored
+state. The follow-up run gave 9 suspects in 852 presses, so no clear effect.
+Eight gaps were 0.8 to 2.7 ms and one, on N, was 35.6 ms. A stored value of 5
+does not filter these bounces. Possible reasons, none tested: the firmware
+applies debounce only to switch type 7, the unit is smaller than 1 ms, or this
+model ignores the value.
+
+Switch type, vendor code only, never sent. The v4 driver encodes types with
+the app's own enum, so mechanical is 7. It has two write forms:
+
+- All keys: 65 fc 01 page last, as above.
+- One key: 65 fc 00 slot 01 00 00 checksum value, byte 7 checksum, value at
+  byte 8. setMagnetismInfoSimple sends this when a key's type changes.
+
+The app's save action for a switch type only marks the selected keys as
+changed. It does not start calibration. Calibration is a separate page using
+opcodes 1c and 1e, which must never be sent here. This shows what the app
+sends, not what the firmware does on receiving a new type, so an effect on
+calibration remains possible. Neither vendor file examined shows special
+handling of type 7. All seven captures that include switch types read 0 in all
+128 positions.
+
 ### Live verification and remaining gaps
 
 The expanded GK68 capture has 409 reports plus identity per pass. All
@@ -339,4 +391,4 @@ live travel samples and calibration commands. Neither is used here.
 There is no verified read path for dynamic RGB frames or for selecting
 inactive magnetic profiles without changing state. These gaps, unverified
 macro tails, ambiguous settings and lack of a tested restore prevent
-claiming a complete recovery image. All writes except main RGB and picture slot 4 remain disabled.
+claiming a complete recovery image. All writes except main RGB, picture slot 4 and debounce remain disabled.
