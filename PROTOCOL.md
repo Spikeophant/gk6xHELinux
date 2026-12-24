@@ -164,12 +164,44 @@ so OS mode does not explain it. Meaning unknown. Do not treat these two
 bytes as settings or restore them. A change between passes would make a
 snapshot fail, which is intended.
 
-### Main RGB write (vendor code only, never sent)
+### Main RGB write
 
 Source: setLightSetting in the v4 common driver, and ___encodeCmd, sendMsg
 and vendorSleep in the v4 index bundle, both matching the hashes above.
-Nothing in this section has been observed on the keyboard. The CLI can
-preview the frame offline but has no code to send it. The first live write needs explicit approval.
+Observed on 2026-12-23 with rgb-test, run by the owner under the exception
+in AGENTS.md. Starting from 87 06 02 04 08 96 96 96, the frame
+07 06 02 03 08 96 96 96 23 changed the 87 reply to brightness 3 with every
+other byte unchanged. The frame 07 06 02 04 08 96 96 96 22 then restored a
+reply identical to the original on the first attempt.
+
+This confirms opcode 07, the byte 8 checksum framing as accepted by the
+firmware, and brightness at byte 3. Only the brightness value was changed.
+Other modes, speeds, colors, options and the field exceptions below remain
+vendor code only. Whether a setting survives a power cycle is unknown.
+
+Two more runs followed in mode 19. The owner saw the board dim and recover.
+Mode 19 (vendor name LightPressActionOff) looked like a static red to blue
+gradient with no reaction to key presses, so the label "Key release" in
+decode is doubtful.
+
+The first rgb-set run changed raindrop to steady, custom 7850dc, brightness 3.
+A later full capture reports exactly those values and no other setting changed
+apart from the drifting top_deadzone slot 126. The board first looked white,
+then on a closer look pale purple, so the custom color appears to take effect
+but washed out. 431dff, which is 7850dc with the sRGB curve removed and the
+peak scaled to 255, looked clearly purple. This fits LEDs that respond
+linearly. rgb-set --color now applies that conversion. It has been compared by
+eye for this one color only.
+
+Yellow Left Alt: noticed after the first run and at first suspected as a side
+effect. It ignores mode and brightness, goes out when USB is unplugged and
+returns as soon as USB is plugged in. No captured setting accounts for it.
+It is the charging light, not a result of the write. Left Alt
+is the battery check key in the Fn map, and an older GK68 manual lists Fn+Alt
+as the charging indicator toggle. The manual supplied with this keyboard does
+not mention it. A short Fn+Left Alt press had no visible effect. A long press turns
+the light off, which confirms it is an indicator. Whether the
+light changes at full charge has not been observed.
 
 | Byte | Field |
 | --- | --- |
@@ -210,6 +242,59 @@ Avoid repeated writes such as animation until that is understood.
 The same driver defines 01 as reset and ac as flash chip erase. The base
 class defines 30 as OLED bootloader entry. Never send these.
 
+### Vendor action names
+
+The v4 index bundle has a table naming four-byte key assignments. These are
+vendor names only. Most have not been tried on the GK68, and the firmware may
+not support them. Entries of interest that are absent from its default maps:
+
+| Bytes | Vendor name |
+| --- | --- |
+| 0a090000, 0d000000 | LED on/off |
+| 0a0a0000 | WASD change |
+| 0a0d0000 | Fn lock |
+| 0a0e0000 | Wheel swap |
+| 0a0f0000 | Caps swap |
+| 0a070000 | KB lock |
+| 0a100000, 0a100100 | Sleep switch, sleep time cycle |
+| 0a130000 | Fn key swap |
+| 0a160000 | Charge LED on/off |
+| 0d050000 | Direction loop |
+| 0d068000 | User picture |
+| 05000300, 08000300 | Report rate loop, profile loop |
+| 0a020000 | Reset. Do not assign |
+
+The default Fn map has 0d010400 on [ and 0d010500 on ]. The table does not
+name them. Both visibly change RGB settings. Which setting each one changes has
+not been recorded. Long presses are a separate firmware behavior and appear in no
+vendor table found so far.
+
+### Dynamic RGB app
+
+Static reading of the Windows app "Dynamic RGB" 0.0.16. Installer SHA-256
+`7a8c627d7e95fd54678fd363134ae625c324633bc29adce7f910ab1985ba419b`,
+its dist/index.-xCgVy8Z.js
+`974330cb9ef6fcaa4060d67f4cab7922e8e4bd347d799c9299fdc6879ad001db`.
+The app was not run. Its device list has 3151:5030 usage ffff:0002 interface
+2, but no model IDs, so support on the GK68 is unverified. The v4 common
+driver does not define these opcodes.
+
+| Request | Vendor meaning |
+| --- | --- |
+| 94 | getMicrosoftDynamicLightEnabled. Byte 1 equal to 1 means on |
+| 14 state | setMicrosoftDynamicLightEnabled. State 0 or 1 |
+| 0f 01 page 38 last 00 00 | sendSyncColor. 56 data bytes from byte 8, last is 1 on the final page |
+
+All three use the byte 7 checksum. sendSyncColor adds no delay and reads
+no reply. The layout of its color data was not traced. With 14 on, the app
+drives lighting through Windows Dynamic Lighting. None of the three HID
+interfaces seen on Linux has a LampArray (usage page 59) descriptor.
+
+94 was read once on 2026-12-23 with the yellow Left Alt lit. The reply was
+byte-identical to the request, so off and unsupported cannot be told apart.
+14 and 0f have never been sent. They show that the firmware family has host-driven lighting
+state outside our captures.
+
 ### Live verification and remaining gaps
 
 The expanded GK68 capture has 409 reports plus identity per pass. All
@@ -225,4 +310,4 @@ live travel samples and calibration commands. Neither is used here.
 There is no verified read path for dynamic RGB frames or for selecting
 inactive magnetic profiles without changing state. These gaps, unverified
 macro tails, ambiguous settings and lack of a tested restore prevent
-claiming a complete recovery image. Writes remain disabled.
+claiming a complete recovery image. All writes except main RGB remain disabled.

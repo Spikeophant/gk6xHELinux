@@ -23,7 +23,7 @@ pub fn matrix_name(i: u8) -> String {
     }
 }
 
-fn parse_page(value: &Value) -> Result<Page> {
+pub fn parse_page(value: &Value) -> Result<Page> {
     let text = value
         .as_str()
         .filter(|s| s.len() == 128 && s.is_ascii())

@@ -4,7 +4,17 @@ Rust is the primary CLI. Keep gk68.py as an independent Python hidapi reference.
 Read PROTOCOL.md before changing transport or interpreting any field. Update it
 with evidence, distinguishing vendor code from actual wired observations.
 
-- Keep hardware operations read-only. Never flash, enter bootloader, reset, pair,
+- Keep hardware operations read-only, with one exception approved by the owner
+  on 2026-12-23: opcode 07 (main RGB), sent only by rgb-test, rgb-set and
+  rgb-restore as a range-checked rgb::Frame. rgb-test must restore the original
+  from a fresh read. rgb-set must save the old setting before one write.
+  rgb-restore accepts only intact files those commands saved from a live read,
+  for the same model and firmware. Snapshots never supply write values.
+  The owner runs live writes. Agents do not. Any other setter, or wider use of
+  07, needs new explicit approval. Leave the read allowlist free of setters.
+- The owner approved the 94 read (dynamic-light command) on 2026-12-23. Its
+  setter 14 and the color stream 0f are not approved.
+- Never flash, enter bootloader, reset, pair,
   probe unknown opcodes or replay browser initialization. No raw command console.
 - Match the exact USB interface and feature descriptor. Confirm identity before
   settings reads. Never select by hidraw number alone.

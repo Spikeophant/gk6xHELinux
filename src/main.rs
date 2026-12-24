@@ -1,6 +1,7 @@
 mod decode;
 mod diff;
 mod layout;
+mod live;
 mod rgb;
 mod snapshot;
 use serde_json::{Value, json};
@@ -8,7 +9,7 @@ use snapshot::capture;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -70,7 +71,7 @@ impl Drop for Device {
 
 fn packet(header: [u8; 5]) -> Result<[u8; 65]> {
     match header {
-        [0x80 | 0x83..=0x89 | 0x8f | 0x91 | 0x97 | 0xe6, 0, 0, 0, 0]
+        [0x80 | 0x83..=0x89 | 0x8f | 0x91 | 0x94 | 0x97 | 0xe6, 0, 0, 0, 0]
         | [0x8b, 0..=49, 0..=3, 0, 0]
         | [0x8c, 0..=4, 255, 0..=5, 0]
         | [0xe5, 0..=4 | 6, 1, 0..=3, 0]
@@ -119,6 +120,24 @@ impl Device {
     }
 }
 
+impl live::Port for Device {
+    fn query(&mut self, header: [u8; 5]) -> Result<Page> {
+        Device::query(self, header)
+    }
+
+    // The only setter. It accepts nothing but a range-checked main RGB frame.
+    fn write_rgb(&mut self, frame: &rgb::Frame) -> Result<()> {
+        let mut request = [0u8; 65];
+        request[1..].copy_from_slice(frame.bytes());
+        std::thread::sleep(Duration::from_millis(10));
+        // Handle stays open and the buffer spans the full transfer.
+        if unsafe { hid_send_feature_report(self.0, request.as_ptr(), 65) } != 65 {
+            return Err(io::Error::other("RGB write failed"));
+        }
+        Ok(())
+    }
+}
+
 fn hex(data: &[u8]) -> String {
     data.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -128,6 +147,19 @@ fn identity(page: Page) -> Result<Value> {
         return Err(io::Error::other("Unexpected model or revision"));
     }
     Ok(json!({"model_id":2967,"usb_version":1029,"identity_payload":hex(&page)}))
+}
+
+/// Reply to 94, documented only by the vendor's Dynamic RGB app.
+fn dynamic_light(page: &Page) -> Result<&'static str> {
+    if page[..] == packet([0x94, 0, 0, 0, 0])?[1..] {
+        return Ok("inconclusive: reply matches the request (off, or not supported)");
+    }
+    Ok(match (page[0], page[1]) {
+        (0x94, 1) => "on",
+        (0x94, 0) => "off, with other data in the reply",
+        (0x94, _) => "unknown value",
+        _ => "unexpected reply, opcode not echoed",
+    })
 }
 
 fn save(path: &str, data: &Value) -> Result<()> {
@@ -146,6 +178,27 @@ fn save(path: &str, data: &Value) -> Result<()> {
     result.and(cleanup)
 }
 
+/// A new file name under the user's state directory for the replaced setting.
+fn rgb_backup_path() -> Result<String> {
+    let base = match (std::env::var("XDG_STATE_HOME"), std::env::var("HOME")) {
+        (Ok(dir), _) if dir.starts_with('/') => PathBuf::from(dir),
+        (_, Ok(home)) if home.starts_with('/') => PathBuf::from(home).join(".local/state"),
+        _ => return Err(io::Error::other("HOME is not set, nowhere to save")),
+    };
+    let dir = base.join("gk68");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(io::Error::other)?;
+    let path = dir.join(format!("rgb-{}.json", now.as_millis()));
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| io::Error::other("State directory is not valid UTF-8"))
+}
+
 fn load(path: &str) -> Result<snapshot::Snapshot> {
     let read = || snapshot::Snapshot::parse(&serde_json::from_slice(&fs::read(path)?)?);
     read().map_err(|e| io::Error::new(e.kind(), format!("{path}: {e}")))
@@ -162,6 +215,12 @@ fn main() -> Result<()> {
                 identity(Device::open(&discover()?)?.query([0x8f, 0, 0, 0, 0])?)?
             );
         }
+        [cmd] if cmd == "dynamic-light" => {
+            let dev = Device::open(&discover()?)?;
+            identity(dev.query([0x8f, 0, 0, 0, 0])?)?;
+            let page = dev.query([0x94, 0, 0, 0, 0])?;
+            println!("{}\nDynamic light: {}", hex(&page), dynamic_light(&page)?);
+        }
         [cmd, path, rest @ ..] if cmd == "decode" && (rest.is_empty() || rest == ["--all"]) => {
             let snapshot = load(path)?;
             io::stdout().write_all(decode::render(&snapshot, !rest.is_empty()).as_bytes())?;
@@ -174,6 +233,34 @@ fn main() -> Result<()> {
             let text = rgb::preview(&load(path)?, rest)?;
             io::stdout().write_all(text.as_bytes())?;
         }
+        [cmd, path, flag] if cmd == "rgb-test" && flag == "--write" => {
+            let mut dev = Device::open(&discover()?)?;
+            let save = |v: &Value| save(path, v);
+            live::rgb_test(&mut dev, save, std::thread::sleep, &mut io::stdout())?;
+            println!("RGB write test passed. Original saved in {path}");
+        }
+        [cmd, rest @ ..] if cmd == "rgb-set" && !rest.is_empty() => {
+            let changes = rgb::parse(rest)?;
+            let path = rgb_backup_path()?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Undo with  gk68 rgb-restore {path}");
+                Ok(())
+            };
+            live::rgb_set(
+                &mut dev,
+                &changes,
+                keep,
+                std::thread::sleep,
+                &mut io::stdout(),
+            )?;
+        }
+        [cmd, path] if cmd == "rgb-restore" => {
+            let file = serde_json::from_slice(&fs::read(path)?)?;
+            let mut dev = Device::open(&discover()?)?;
+            live::rgb_restore(&mut dev, &file, std::thread::sleep, &mut io::stdout())?;
+        }
         [cmd, path] if cmd == "snapshot" => {
             let dev = Device::open(&discover()?)?;
             let data = capture(|h| dev.query(h))?;
@@ -183,7 +270,9 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(io::Error::other(
-                "Usage: gk68 scan | identity | snapshot FILE | decode FILE [--all] | diff OLD NEW | rgb FILE [CHANGES]",
+                "Usage: gk68 scan | identity | dynamic-light | snapshot FILE | decode FILE [--all] \
+                 | diff OLD NEW | rgb FILE [CHANGES] | rgb-test NEW_FILE --write \
+                 | rgb-set CHANGES | rgb-restore FILE",
             ));
         }
     }
@@ -202,6 +291,23 @@ mod tests {
         );
         assert_eq!(packet([0x8a, 3, 255, 7, 3]).unwrap()[8], 105);
         for bad in [[10, 0, 0, 0, 0], [0x8a, 4, 255, 0, 0], [0x90, 1, 0, 255, 8]] {
+            assert!(packet(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn dynamic_light_replies() {
+        let mut page: Page = packet([0x94, 0, 0, 0, 0]).unwrap()[1..].try_into().unwrap();
+        assert_eq!(page[7], 0x6b);
+        assert!(dynamic_light(&page).unwrap().starts_with("inconclusive"));
+        page[1] = 1;
+        assert_eq!(dynamic_light(&page).unwrap(), "on");
+        page[1] = 2;
+        assert_eq!(dynamic_light(&page).unwrap(), "unknown value");
+        page[..2].copy_from_slice(&[0, 1]);
+        assert!(dynamic_light(&page).unwrap().starts_with("unexpected"));
+        // The matching setter and the color stream stay blocked.
+        for bad in [[0x14, 0, 0, 0, 0], [0x14, 1, 0, 0, 0], [0x0f, 1, 0, 56, 1], [0x94, 1, 0, 0, 0]] {
             assert!(packet(bad).is_err());
         }
     }

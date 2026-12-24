@@ -1,7 +1,7 @@
 # GK68 wired inspection
 
 The Rust CLI targets the Skyloong GK68 (model 2967, USB version 0x0405).
-It contains no configuration setters. Build with Rust 2024 (rustc 1.88+)
+It can change the main lighting and nothing else. Build with Rust 2024 (rustc 1.88+)
 and Fedora hidapi (`libhidapi-hidraw.so.0`).
 
 ## Inspect a saved snapshot
@@ -52,9 +52,50 @@ target/debug/gk68 rgb backups/gk68-v2.json --mode steady --color 7850DC --bright
 `rgb` prints the bytes the vendor app would send for a main lighting change,
 plus the snapshot's setting as a restore frame. It is offline and has no way
 to send either one. Flags: `--mode NAME`, `--speed 0-4`, `--brightness 0-4`,
-`--option N`, and either `--color RRGGBB` or `--dazzle`. An unknown mode name
+`--option N`, and one of `--color RRGGBB`, `--raw-color RRGGBB` or `--dazzle`. An unknown mode name
 lists the valid ones. Unspecified fields keep the snapshot's values, except
 that a mode change resets the option.
+
+## Change the lighting
+
+These change the keyboard. Close other configurators first.
+
+```fish
+target/debug/gk68 rgb-set --mode steady --color 7850DC --brightness 3
+target/debug/gk68 rgb-restore ~/.local/state/gk68/rgb-1234567890123.json
+```
+
+`rgb-set` takes the same flags as the `rgb` preview but starts from the live
+setting. It saves the old one under `$XDG_STATE_HOME/gk68` (by default
+`~/.local/state/gk68`), prints the exact undo command, writes once and checks
+the reply. If nothing would change it neither writes nor saves. When lighting
+is off, `--brightness` is required to turn it on.
+
+`--color` takes a normal screen color and converts it for the LEDs, which
+otherwise wash it out. `7850DC` is sent as `431DFF`. The conversion keeps hue
+and drops darkness, so use `--brightness` for intensity. Use `--raw-color` to
+send exact values.
+
+`rgb-restore` accepts only unedited files from `rgb-set` or `rgb-test` for the
+same model and firmware. If either command reports that a write was not
+verified, the lighting may have changed. Nothing is retried automatically.
+
+## Live RGB write test
+
+This changes the keyboard. Close other configurators first and keep it plugged
+in. Lighting must be on, with brightness 1 or higher.
+
+```fish
+target/debug/gk68 rgb-test backups/rgb-original.json --write
+```
+
+It reads the RGB setting twice, saves it to a new file, lowers brightness one
+step, verifies that, waits two seconds, then restores and verifies the
+original. It stops before writing if the reads differ or the state is not
+fully documented. After a write is attempted it always tries to restore, with
+one retry. A normal run sends two writes, at most three. Whether each write
+reaches flash is unknown, so do not loop it. Ctrl-C during the two-second wait
+skips the restore and leaves brightness one step low.
 
 ## Capture over USB
 

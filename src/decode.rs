@@ -520,7 +520,7 @@ fn magnetic(out: &mut String, s: &Snapshot, all: bool) {
 pub fn render(s: &Snapshot, all: bool) -> String {
     let pages = s.reports.values().map(|d| d.len() / 64).sum::<usize>();
     let mut out = format!(
-        "Skyloong GK68   model 2967   USB 0x0405   profile {}\nPartial backup   {pages} reports + identity   writes disabled\n",
+        "Skyloong GK68   model 2967   USB 0x0405   profile {}\nPartial backup   {pages} reports + identity   not a recovery image\n",
         s.reports["profile"][1]
     );
     if !s.ambiguous.is_empty() {
