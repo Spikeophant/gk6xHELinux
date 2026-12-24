@@ -1,4 +1,5 @@
 mod decode;
+mod diff;
 mod layout;
 mod snapshot;
 use serde_json::{Value, json};
@@ -144,6 +145,11 @@ fn save(path: &str, data: &Value) -> Result<()> {
     result.and(cleanup)
 }
 
+fn load(path: &str) -> Result<snapshot::Snapshot> {
+    let read = || snapshot::Snapshot::parse(&serde_json::from_slice(&fs::read(path)?)?);
+    read().map_err(|e| io::Error::new(e.kind(), format!("{path}: {e}")))
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
 
@@ -156,9 +162,12 @@ fn main() -> Result<()> {
             );
         }
         [cmd, path, rest @ ..] if cmd == "decode" && (rest.is_empty() || rest == ["--all"]) => {
-            let value = serde_json::from_slice(&fs::read(path)?)?;
-            let snapshot = snapshot::Snapshot::parse(&value)?;
+            let snapshot = load(path)?;
             io::stdout().write_all(decode::render(&snapshot, !rest.is_empty()).as_bytes())?;
+        }
+        [cmd, old, new] if cmd == "diff" => {
+            let text = diff::render(&load(old)?, &load(new)?);
+            io::stdout().write_all(text.as_bytes())?;
         }
         [cmd, path] if cmd == "snapshot" => {
             let dev = Device::open(&discover()?)?;
@@ -169,7 +178,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(io::Error::other(
-                "Usage: gk68 scan | identity | snapshot FILE | decode FILE [--all]",
+                "Usage: gk68 scan | identity | snapshot FILE | decode FILE [--all] | diff OLD NEW",
             ));
         }
     }

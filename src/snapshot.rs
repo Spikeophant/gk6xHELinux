@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 pub type Header = [u8; 5];
 pub struct Snapshot {
-    id: Value,
+    pub id: Value,
     pub extended: bool,
     pub ambiguous: Vec<String>,
     pub reports: BTreeMap<String, Vec<u8>>,
@@ -220,10 +220,10 @@ pub fn capture(mut read: impl FnMut(Header) -> Result<Page>) -> Result<Value> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    fn fixture(h: Header) -> Result<Page> {
+    pub fn fixture(h: Header) -> Result<Page> {
         packet(h)?;
         let mut reply = [0; 64];
         reply[..5].copy_from_slice(&h);

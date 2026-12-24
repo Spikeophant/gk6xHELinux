@@ -58,7 +58,7 @@ fn usage(n: u8) -> String {
     }
 }
 
-fn binding(value: u32) -> String {
+pub fn binding(value: u32) -> String {
     let label = match value.to_be_bytes() {
         [0, 0, 0, 0] => "empty",
         [0, a, b, c] => {
@@ -115,7 +115,7 @@ fn binding(value: u32) -> String {
     label.into()
 }
 
-fn position(i: usize) -> String {
+pub fn position(i: usize) -> String {
     match i {
         90 => "Knob down".into(),
         91 => "Knob up".into(),
@@ -126,7 +126,7 @@ fn position(i: usize) -> String {
     }
 }
 
-fn slot(data: &[u8], i: usize) -> u32 {
+pub fn slot(data: &[u8], i: usize) -> u32 {
     u32::from_be_bytes(data[i * 4..i * 4 + 4].try_into().unwrap())
 }
 
@@ -272,11 +272,11 @@ fn macro_summary(bytes: &[u8]) -> String {
     format!("{count} events, no terminator")
 }
 
-fn word(data: &[u8], i: usize) -> u16 {
+pub fn word(data: &[u8], i: usize) -> u16 {
     u16::from_le_bytes([data[i], data[i + 1]])
 }
 
-fn lights(v: &[u8], side: bool) -> String {
+pub fn lights(v: &[u8], side: bool) -> String {
     let effects = [
         "Off",
         "Steady",
@@ -421,17 +421,19 @@ fn settings(out: &mut String, s: &Snapshot, all: bool) {
     }
 }
 
+/// Travel units per millimeter.
+pub fn precision(s: &Snapshot) -> f64 {
+    let features = &s.reports["features"];
+    match (features[1], features[2]) {
+        (0xaa, 1) => 200.,
+        (0xaa, 2) => 1000.,
+        _ => 100.,
+    }
+}
+
 fn magnetic(out: &mut String, s: &Snapshot, all: bool) {
     let r = &s.reports;
-    let precision = if r["features"][1] == 0xaa {
-        match r["features"][2] {
-            1 => 200.,
-            2 => 1000.,
-            _ => 100.,
-        }
-    } else {
-        100.
-    };
+    let precision = precision(s);
     let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (i, &key) in BASE.iter().enumerate().take(90) {
         if key == 0 {

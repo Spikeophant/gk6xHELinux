@@ -27,6 +27,21 @@ records without printing the recorded keystrokes. Treat raw captures as
 sensitive. The original unversioned format and schema 2 are supported.
 Malformed pages, missing groups and unknown versions fail validation.
 
+## Compare two snapshots
+
+```fish
+target/debug/gk68 diff backups/before.json backups/after.json
+```
+
+`diff` is offline and validates both files first. It lists changed bytes,
+key positions and settings. Changed macro slots are named but their contents
+are withheld. Groups present in only one file are listed as not compared.
+
+To test a provisional setting, take a snapshot, change that one setting with
+the keyboard's own Fn shortcut, take another, and diff them. A reply that
+stops matching its request shows the read returns device data. No change
+proves nothing: the shortcut may not affect that report.
+
 ## Capture over USB
 
 Close qmk.top and any other configurators first. On a new Fedora workstation,
