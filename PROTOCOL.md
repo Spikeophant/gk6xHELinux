@@ -271,6 +271,19 @@ seven requests carrying frame index, page, 01, frame count and LE16 delay
 before 56 color bytes. It pairs with mode 25, which the vendor does not offer
 for model 2967. 0f is the live color stream described below.
 
+### Option setters
+
+Vendor code only until option-test has run. In v4 the setters are 03 rate, 09
+options, 11 sleep and 17 auto_os. Each is its read opcode without the top bit,
+with the fields at the same offsets as in the reply and a checksum in byte 7.
+09 sends OS, Fn index, mistouch, stability code and WASD swap together, so a
+change must keep the others. 11 sends all four timers. The vendor lists this
+model's USB interface at 8000 Hz and offers all seven rates. It limits sleep to
+18 hours and offers no 2.4 GHz deep sleep, which is why that timer is only
+kept. The vendor allows 0 for sleep. Its meaning is unknown, so it is refused.
+A capture in Mac mode on 2026-12-23 showed options byte 1 as 1 and the
+checksum unchanged from the request.
+
 ### Vendor action names
 
 The v4 index bundle has a table naming four-byte key assignments. These are

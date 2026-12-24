@@ -31,6 +31,8 @@ with evidence, distinguishing vendor code from actual wired observations.
   Fn combos in the Windows and Mac maps. fn-test passed live on 2026-12-24.
   Enter and Fn are never remapped. 65 writes only the
   switch type. switch-set is retired in favor of switch-all.
+  03, 09, 11 and 17 change one option at a time through option-set. Keep them
+  out of the GUI until option-test has passed live.
 - Approved exception, 2026-12-24: rgb-paint may replace the saved color of all
   effects, though only the one showing can be backed up. It must ask first.
 - Match the exact USB interface and feature descriptor. Confirm identity before

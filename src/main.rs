@@ -1,7 +1,7 @@
 //! Command line. The work is in the library.
 use gk68::snapshot::capture;
 use gk68::{Device, Result, backup_path, discover, dynamic_light, hex, identity, load, save};
-use gk68::{chatter, decode, diff, keymap, live, live_debounce, live_keymap, live_switch, live_theme, rgb, snapshot, theme};
+use gk68::{chatter, decode, diff, keymap, live, live_debounce, live_keymap, live_options, live_switch, live_theme, rgb, snapshot, theme};
 use serde_json::Value;
 use std::ffi::c_int;
 use std::fs;
@@ -275,6 +275,43 @@ fn main() -> Result<()> {
                 &mut io::stdout(),
             )?;
         }
+        [cmd, name, value] if cmd == "option-set" => {
+            let change = live_options::Change::parse(name, value)?;
+            if !io::stdin().is_terminal() {
+                return Err(io::Error::other("option-set must run in a terminal"));
+            }
+            let path = backup_path("option")?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Undo with  gk68 option-restore {path}");
+                Ok(())
+            };
+            live_options::option_set(
+                &mut dev,
+                change,
+                keep,
+                |text| confirm_typed(text, 60, |line| live_switch::same_typed(line, text)),
+                std::thread::sleep,
+                &mut io::stdout(),
+            )?;
+        }
+        [cmd, path] if cmd == "option-restore" => {
+            let file = serde_json::from_slice(&fs::read(path)?)?;
+            let mut dev = Device::open(&discover()?)?;
+            live_options::option_restore(&mut dev, &file, std::thread::sleep, &mut io::stdout())?;
+        }
+        [cmd, flag] if cmd == "option-test" && flag == "--write" => {
+            let path = backup_path("option")?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Saved the current settings in {path}");
+                Ok(())
+            };
+            live_options::option_test(&mut dev, keep, std::thread::sleep, &mut io::stdout())?;
+            println!("All five settings can be written. Everything is as it was.");
+        }
         [cmd, path] if cmd == "theme-restore" => {
             let file = serde_json::from_slice(&fs::read(path)?)?;
             let mut dev = Device::open(&discover()?)?;
@@ -311,6 +348,7 @@ fn main() -> Result<()> {
                  | rgb-paint cyberpastel|dazzle --write | theme FILE [--slot 0-4] \
                  | theme-set FILE [--brightness 1-4] | theme-restore SAVED_FILE \
                  | debounce-set 0-10 | debounce-restore FILE \
+                 | option-test --write | option-set NAME VALUE | option-restore FILE \
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
                  | keymap FILE [--layer 0-3] KEY=ACTION... | key-test --write \

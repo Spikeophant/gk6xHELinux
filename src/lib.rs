@@ -8,6 +8,7 @@ pub mod layout;
 pub mod live;
 pub mod live_debounce;
 pub mod live_keymap;
+pub mod live_options;
 pub mod live_switch;
 pub mod live_theme;
 pub mod rgb;
@@ -155,6 +156,10 @@ impl live::Port for Device {
     }
 
     fn write_fn(&mut self, frame: &keymap::FnFrame) -> Result<()> {
+        self.send(frame.bytes())
+    }
+
+    fn write_option(&mut self, frame: &live_options::OptionFrame) -> Result<()> {
         self.send(frame.bytes())
     }
 }
