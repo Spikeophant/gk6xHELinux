@@ -45,6 +45,12 @@ pub const IF68: Board = Board {
     knob: (4, 7),
     // Fn+A goes to layer 0 and Fn+S to layer 1. Their Fn keys hold 2 and 3.
     layers: &["Windows", "Mac", "Fn (Windows)", "Fn (Mac)"],
+    typing_layers: 2,
+    locked: &[(2, 13), (4, 10)],
+    // U, which sends a plain U there.
+    spare: (1, 7),
+    reset: 0x7e0a,
+    never: &[0x7e14, 0x7e15],
     // Up to Screen restart as in Yunzii's file. Capitals are not to be assigned.
     // The other seven are not in the file. Their names are what the manual says
     // about the keys that held them in the first read, on 2026-12-24.
@@ -85,6 +91,9 @@ mod tests {
         assert_eq!(keys.len(), 64);
         assert!(keys.contains(&IF68.knob));
         assert!(IF68.shapes.iter().all(|(at, ..)| keys.contains(at)));
+        for (code, name) in [(IF68.reset, "RESET KEYBOARD"), (0x7e14, "SCREEN BOOT"), (0x7e15, "SCREEN RESET")] {
+            assert_eq!(crate::via::keycode(code, IF68.custom), name);
+        }
         assert_eq!((IF68.custom.len(), IF68.effects.len()), (30, 46));
     }
 

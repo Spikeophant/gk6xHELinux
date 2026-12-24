@@ -1,7 +1,8 @@
-//! Reads keyboards that speak VIA, QMK's configuration protocol. Reads only:
-//! `Read` has no variant that changes anything, and nothing else is sent.
+//! Reads keyboards that speak VIA, QMK's configuration protocol. `Read` has no
+//! variant that changes anything. Changes need a `live_via::Write`.
 //! Source: quantum/via.c and quantum/keycodes.h in qmk_firmware, 2026-12-24.
 use crate::decode::usage;
+use crate::live_via::Write;
 use crate::{Result, Usb, find};
 use std::ffi::{CString, c_int, c_void};
 use std::io::Error;
@@ -30,6 +31,16 @@ pub struct Board {
     /// The knob press, one of the keys.
     pub knob: (u8, u8),
     pub layers: &'static [&'static str],
+    /// How many of them, from the first, are for typing.
+    pub typing_layers: u8,
+    /// Enter and Fn, which stay as they are on every layer.
+    pub locked: &'static [(u8, u8)],
+    /// Does nothing special on the last layer, so live_via::test uses it.
+    pub spare: (u8, u8),
+    /// Wipes all settings. Can be taken off a key, but not put on one.
+    pub reset: u16,
+    /// Never assigned at all.
+    pub never: &'static [u16],
     /// Names of the maker's own keycodes, from 7e00 up.
     pub custom: &'static [&'static str],
     pub effects: &'static [&'static str],
@@ -87,6 +98,10 @@ impl Read {
         (out, echoed)
     }
 
+    pub fn request(self) -> Report {
+        self.bytes().0
+    }
+
     /// None if the report answers something else, such as a status message.
     fn answer(self, reply: &Report) -> Option<Result<Report>> {
         let (request, echoed) = self.bytes();
@@ -104,6 +119,7 @@ impl Read {
 
 pub trait Link {
     fn read(&mut self, what: Read) -> Result<Report>;
+    fn write(&mut self, what: &Write) -> Result<()>;
 }
 
 #[link(name = "libhidapi-hidraw.so.0", kind = "dylib", modifiers = "+verbatim")]
@@ -154,6 +170,17 @@ impl Device {
 
 impl Link for Device {
     fn read(&mut self, what: Read) -> Result<Report> {
+        self.exchange(&what.request(), |reply| what.answer(reply))
+    }
+
+    fn write(&mut self, what: &Write) -> Result<()> {
+        self.exchange(what.bytes(), |reply| what.answer(reply))
+    }
+}
+
+impl Device {
+    /// Private to the two above. Callers never supply raw bytes.
+    fn exchange<T>(&self, bytes: &Report, answer: impl Fn(&Report) -> Option<Result<T>>) -> Result<T> {
         // Drop reports from before this request.
         for _ in 0..64 {
             if self.next(Duration::ZERO)?.is_none() {
@@ -161,10 +188,10 @@ impl Link for Device {
             }
         }
         let mut request = [0; 33];
-        request[1..].copy_from_slice(&what.bytes().0);
+        request[1..].copy_from_slice(bytes);
         // Handle stays open and the buffer spans the full transfer.
         if unsafe { hid_write(self.0, request.as_ptr(), 33) } != 33 {
-            return Err(Error::other("Sending the read request failed"));
+            return Err(Error::other("Sending the request failed"));
         }
         let end = Instant::now() + TIMEOUT;
         loop {
@@ -172,7 +199,7 @@ impl Link for Device {
             if left.is_zero() {
                 return Err(Error::other("The keyboard did not answer. Is it switched to wired?"));
             }
-            if let Some(answer) = self.next(left)?.and_then(|reply| what.answer(&reply)) {
+            if let Some(answer) = self.next(left)?.and_then(|reply| answer(&reply)) {
                 return answer;
             }
         }
@@ -220,7 +247,7 @@ fn knob(dev: &mut impl Link, count: u8) -> Result<Vec<[u16; 2]>> {
     (0..count).map(|layer| Ok([turn(layer, false)?, turn(layer, true)?])).collect()
 }
 
-fn lighting(dev: &mut impl Link) -> Result<Lighting> {
+pub(crate) fn read_lighting(dev: &mut impl Link) -> Result<Lighting> {
     let mut get = |light| dev.read(Read(Kind::Light(light)));
     let color = get(Light::Color)?;
     Ok(Lighting {
@@ -258,7 +285,7 @@ pub fn read(dev: &mut impl Link, board: &Board) -> Result<State> {
         lighting: if protocol < 11 {
             Err("This firmware is too old to tell".into())
         } else {
-            lighting(dev).map_err(|e| e.to_string())
+            read_lighting(dev).map_err(|e| e.to_string())
         },
     })
 }
@@ -382,6 +409,9 @@ mod tests {
     }
 
     impl Link for Sim {
+        fn write(&mut self, _: &Write) -> Result<()> {
+            panic!("reading must not write")
+        }
         fn read(&mut self, what: Read) -> Result<Report> {
             self.reads += 1;
             if self.drifts == Some(self.reads) {

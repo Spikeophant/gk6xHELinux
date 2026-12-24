@@ -161,8 +161,13 @@ pub fn phrase(changed: &[usize]) -> Result<&'static str> {
         let name = if c == ' ' { "Space".into() } else { c.to_string() };
         target(&name).is_ok_and(|i| !changed.contains(&i))
     };
+    phrase_from(free)
+}
+
+/// Something to type with the letters that `free` allows.
+pub(crate) fn phrase_from(free: impl Fn(char) -> bool) -> Result<&'static str> {
     let mut choices = ["quick brown fox", "keep it", "yes", "good", "map", "1234", "5678"].iter();
-    choices.find(|p| p.chars().all(free)).copied().ok_or_else(|| {
+    choices.find(|p| p.chars().all(&free)).copied().ok_or_else(|| {
         Error::other("Too many letters change at once to confirm by typing. Change fewer keys")
     })
 }
