@@ -1,0 +1,339 @@
+//! Offline preview of the vendor's main RGB write. Text output only.
+//! Nothing here can reach the device, and the read allowlist rejects opcode 07.
+use crate::decode::lights;
+use crate::snapshot::Snapshot;
+use std::fmt::Write;
+use std::io::{Error, ErrorKind, Result};
+
+const CUSTOM: u8 = 7;
+const DAZZLE: u8 = 8;
+/// COMMONCOLOR in the v4 common driver, indexed by the low nibble of byte 4.
+const PRESETS: [[u8; 3]; 7] = [
+    [255, 0, 0],
+    [255, 128, 0],
+    [255, 255, 0],
+    [0, 255, 0],
+    [0, 255, 255],
+    [0, 0, 255],
+    [255, 0, 255],
+];
+
+struct Mode {
+    id: u8,
+    name: &'static str,
+    speed: bool,
+    color: bool,
+    options: u8,
+}
+
+const fn mode(id: u8, name: &'static str, speed: bool, color: bool, options: u8) -> Mode {
+    Mode {
+        id,
+        name,
+        speed,
+        color,
+        options,
+    }
+}
+
+/// lightLayout for model 2967. Music (22) and screen color (21) are listed
+/// by the vendor but fed by the host, so they are left out.
+const MODES: [Mode; 20] = [
+    mode(0, "off", false, false, 1),
+    mode(1, "steady", false, true, 1),
+    mode(2, "breathing", true, true, 1),
+    mode(3, "neon", true, false, 1),
+    mode(4, "wave", true, true, 4),
+    mode(5, "ripple", true, true, 1),
+    mode(6, "raindrop", true, true, 1),
+    mode(7, "snake", true, true, 2),
+    mode(8, "key-press", true, true, 1),
+    mode(9, "converge", true, true, 1),
+    mode(10, "sine-wave", true, true, 1),
+    mode(11, "kaleidoscope", true, true, 2),
+    mode(12, "line-wave", true, true, 2),
+    mode(13, "picture", false, false, 5),
+    mode(14, "laser", true, true, 1),
+    mode(15, "circle-wave", true, true, 2),
+    mode(16, "dazzling", true, true, 1),
+    mode(17, "rain-down", true, true, 1),
+    mode(18, "meteor", true, true, 1),
+    mode(19, "key-release", true, true, 1),
+];
+
+#[derive(Default)]
+struct Changes {
+    mode: Option<&'static Mode>,
+    speed: Option<u8>,
+    brightness: Option<u8>,
+    option: Option<u8>,
+    color: Option<[u8; 3]>,
+    dazzle: bool,
+}
+
+fn invalid(msg: impl Into<String>) -> Error {
+    Error::new(ErrorKind::InvalidInput, msg.into())
+}
+
+fn level(flag: &str, text: &str) -> Result<u8> {
+    match text.as_bytes() {
+        [n @ b'0'..=b'4'] => Ok(n - b'0'),
+        _ => Err(invalid(format!("{flag} takes 0 to 4"))),
+    }
+}
+
+fn parse_color(text: &str) -> Result<[u8; 3]> {
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(invalid("--color takes RRGGBB"));
+    }
+    let n = u32::from_str_radix(digits, 16).map_err(|_| invalid("--color takes RRGGBB"))?;
+    let [_, r, g, b] = n.to_be_bytes();
+    // The vendor UI never sends pure white.
+    Ok(if n == 0xffffff { [250, 255, 250] } else { [r, g, b] })
+}
+
+fn parse(args: &[String]) -> Result<Changes> {
+    let mut out = Changes::default();
+    let mut seen = vec![];
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        if seen.contains(&flag) {
+            return Err(invalid(format!("{flag} given twice")));
+        }
+        seen.push(flag);
+        if flag == "--dazzle" {
+            out.dazzle = true;
+            continue;
+        }
+        let value = args
+            .next()
+            .ok_or_else(|| invalid(format!("{flag}: unknown flag or missing value")))?;
+        match flag.as_str() {
+            "--mode" => {
+                out.mode = Some(MODES.iter().find(|m| m.name == value).ok_or_else(|| {
+                    let names: Vec<_> = MODES.iter().map(|m| m.name).collect();
+                    invalid(format!("Unknown mode. Use one of: {}", names.join(", ")))
+                })?);
+            }
+            "--speed" => out.speed = Some(level(flag, value)?),
+            "--brightness" => out.brightness = Some(level(flag, value)?),
+            "--option" => out.option = Some(level(flag, value)?),
+            "--color" => out.color = Some(parse_color(value)?),
+            _ => return Err(invalid(format!("Unknown flag {flag}"))),
+        }
+    }
+    if out.dazzle && out.color.is_some() {
+        return Err(invalid("--color and --dazzle are exclusive"));
+    }
+    Ok(out)
+}
+
+/// Seven setting bytes from a validated reply, refusing anything undocumented.
+fn current(reply: &[u8], ambiguous: bool) -> Result<([u8; 7], &'static Mode)> {
+    let v: [u8; 7] = reply[1..8].try_into().unwrap();
+    if ambiguous {
+        return Err(invalid("RGB reply matches its request, state unknown"));
+    }
+    if reply[8..].iter().any(|&b| b != 0) {
+        return Err(invalid("RGB reply has undocumented data after byte 7"));
+    }
+    let mode = MODES
+        .iter()
+        .find(|m| m.id == v[0])
+        .ok_or_else(|| invalid(format!("Current RGB mode {} is not supported", v[0])))?;
+    if v[1] > 4 || v[2] > 4 || v[3] & 15 > DAZZLE || v[3] >> 4 >= mode.options {
+        return Err(invalid("Current RGB fields are outside the documented range"));
+    }
+    Ok((v, mode))
+}
+
+/// Mirrors setLightSetting, starting from the current values.
+fn apply(now: [u8; 7], was: &'static Mode, c: &Changes) -> Result<[u8; 7]> {
+    let mode = c.mode.unwrap_or(was);
+    let reject = |bad: bool, flag: &str| match bad {
+        true => Err(invalid(format!("Mode {} does not take {flag}", mode.name))),
+        false => Ok(()),
+    };
+    reject(c.speed.is_some() && !mode.speed, "--speed")?;
+    reject(c.brightness.is_some() && mode.id == 0, "--brightness")?;
+    reject(c.color.is_some() && !mode.color, "--color")?;
+    reject(c.dazzle && !mode.color, "--dazzle")?;
+    reject(
+        c.option.is_some_and(|n| n >= mode.options || mode.options == 1),
+        "that --option",
+    )?;
+
+    let [_, wire_speed, bright, flags, rgb @ ..] = now;
+    let option = c
+        .option
+        .unwrap_or(if mode.id == was.id { flags >> 4 } else { 0 });
+    let speed = c.speed.map_or(wire_speed, |n| 4 - n);
+    let bright = c.brightness.unwrap_or(bright);
+    if mode.id == 0 {
+        // Off is sent with brightness 0 and UI speed 0.
+        return Ok([0, 4, 0, CUSTOM, rgb[0], rgb[1], rgb[2]]);
+    }
+    if mode.name == "picture" {
+        return Ok([mode.id, speed, bright, option << 4, 0, 200, 200]);
+    }
+    let low = flags & 15;
+    let preset = PRESETS.get(usize::from(low)).copied();
+    // Low nibble 0 in picture mode is not a preset.
+    let kept = if was.name == "picture" {
+        rgb
+    } else {
+        preset.unwrap_or(rgb)
+    };
+    let [r, g, b] = c.color.unwrap_or(kept);
+    let dazzle = mode.color && c.color.is_none() && (c.dazzle || low == DAZZLE);
+    let kind = if dazzle { DAZZLE } else { CUSTOM };
+    Ok([mode.id, speed, bright, option << 4 | kind, r, g, b])
+}
+
+/// Vendor Bit8 framing: the checksum follows blue at byte 8.
+fn frame(fields: [u8; 7]) -> [u8; 64] {
+    let mut out = [0; 64];
+    out[0] = 7;
+    out[1..8].copy_from_slice(&fields);
+    out[8] = !out[..8].iter().fold(0u8, |sum, &b| sum.wrapping_add(b));
+    out
+}
+
+pub fn preview(s: &Snapshot, args: &[String]) -> Result<String> {
+    let changes = parse(args)?;
+    let ambiguous = s.ambiguous.iter().any(|name| name == "rgb");
+    let (now, mode) = current(&s.reports["rgb"], ambiguous)?;
+    let mut out = String::from(
+        "PREVIEW ONLY. Nothing is sent. Vendor code only, untested on hardware.\n",
+    );
+    let mut show = |title: &str, fields: [u8; 7]| {
+        let f = frame(fields);
+        let head: Vec<_> = f[..9].iter().map(|b| format!("{b:02x}")).collect();
+        writeln!(out, "\n{title}\n  {}", lights(&f, false)).unwrap();
+        writeln!(out, "  {}  then 55 zero bytes", head.join(" ")).unwrap();
+    };
+    show("Snapshot setting, as a restore frame", now);
+    if args.is_empty() {
+        out.push_str("\nNo changes requested.\n");
+        return Ok(out);
+    }
+    let next = apply(now, mode, &changes)?;
+    show("Requested setting", next);
+    if next == now {
+        out.push_str("\nIdentical to the snapshot. No write needed.\n");
+    }
+    out.push_str("\nA live write must take its restore values from a fresh read, not this file.\n");
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Observed setting: raindrop, wire speed 2, brightness 4, dazzle, 969696.
+    const NOW: [u8; 7] = [6, 2, 4, 8, 150, 150, 150];
+
+    fn run(now: [u8; 7], line: &str) -> Result<[u8; 7]> {
+        let args: Vec<String> = line.split_whitespace().map(String::from).collect();
+        let mut reply = [0; 64];
+        reply[0] = 0x87;
+        reply[1..8].copy_from_slice(&now);
+        let (now, mode) = current(&reply, false)?;
+        apply(now, mode, &parse(&args)?)
+    }
+
+    #[test]
+    fn frame_puts_checksum_after_blue() {
+        let f = frame(NOW);
+        assert_eq!(f[..9], [7, 6, 2, 4, 8, 150, 150, 150, 0x22]);
+        assert!(f[9..].iter().all(|&b| b == 0));
+        // Sum of bytes 0 through 8 is always ff.
+        for blue in 0..=255 {
+            let f = frame([1, 0, 4, 7, 1, 2, blue]);
+            assert_eq!(f[7], blue);
+            assert_eq!(f[..9].iter().fold(0u8, |a, &b| a.wrapping_add(b)), 255);
+        }
+    }
+
+    #[test]
+    fn mirrors_vendor_encoding() {
+        for (line, expected) in [
+            ("--brightness 1", [6, 2, 1, 8, 150, 150, 150]),
+            ("--speed 4", [6, 0, 4, 8, 150, 150, 150]),
+            ("--color 7850dc", [6, 2, 4, 7, 0x78, 0x50, 0xdc]),
+            ("--color #FFFFFF", [6, 2, 4, 7, 250, 255, 250]),
+            ("--mode wave --option 3", [4, 2, 4, 0x38, 150, 150, 150]),
+            ("--mode picture --option 4", [13, 2, 4, 0x40, 0, 200, 200]),
+            ("--mode neon", [3, 2, 4, 7, 150, 150, 150]),
+            ("--mode off", [0, 4, 0, 7, 150, 150, 150]),
+        ] {
+            assert_eq!(run(NOW, line).unwrap(), expected, "{line}");
+        }
+        // Presets become the same color in custom mode.
+        assert_eq!(
+            run([1, 2, 4, 5, 9, 9, 9], "--brightness 2").unwrap(),
+            [1, 2, 2, 7, 0, 0, 255]
+        );
+        // An option survives edits to its own mode, but not a mode change.
+        let wave = [4, 2, 4, 0x38, 1, 2, 3];
+        assert_eq!(run(wave, "--speed 2").unwrap()[3], 0x38);
+        assert_eq!(run(wave, "--mode snake").unwrap()[3], 0x08);
+        let picture = [13, 2, 4, 0x20, 0, 200, 200];
+        assert_eq!(
+            run(picture, "--mode steady").unwrap(),
+            [1, 2, 4, 7, 0, 200, 200]
+        );
+    }
+
+    #[test]
+    fn rejects_bad_requests() {
+        for line in [
+            "--brightness 5",
+            "--speed -1",
+            "--speed",
+            "--color 12345",
+            "--color +12345",
+            "--color 123456 --dazzle",
+            "--speed 1 --speed 2",
+            "--mode fireworks",
+            "--mode steady --speed 1",
+            "--mode neon --color 123456",
+            "--mode off --brightness 1",
+            "--mode snake --option 2",
+            "--option 0",
+            "--send now",
+            "--send",
+        ] {
+            assert!(run(NOW, line).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_current_state() {
+        for bad in [
+            [22, 2, 4, 8, 0, 0, 0],
+            [25, 2, 4, 8, 0, 0, 0],
+            [6, 5, 4, 8, 0, 0, 0],
+            [6, 2, 5, 8, 0, 0, 0],
+            [6, 2, 4, 9, 0, 0, 0],
+            [6, 2, 4, 0x18, 0, 0, 0],
+        ] {
+            assert!(run(bad, "--mode steady").is_err(), "{bad:?}");
+        }
+        let mut reply = [0; 64];
+        reply[1..8].copy_from_slice(&NOW);
+        assert!(current(&reply, false).is_ok());
+        assert!(current(&reply, true).is_err());
+        reply[8] = 1;
+        assert!(current(&reply, false).is_err());
+    }
+
+    #[test]
+    fn every_preview_frame_is_refused_by_the_transport() {
+        for m in &MODES {
+            let f = frame([m.id, 2, 4, 7, 1, 2, 3]);
+            assert!(crate::packet(f[..5].try_into().unwrap()).is_err());
+        }
+    }
+}

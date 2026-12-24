@@ -1,6 +1,7 @@
 mod decode;
 mod diff;
 mod layout;
+mod rgb;
 mod snapshot;
 use serde_json::{Value, json};
 use snapshot::capture;
@@ -169,6 +170,10 @@ fn main() -> Result<()> {
             let text = diff::render(&load(old)?, &load(new)?);
             io::stdout().write_all(text.as_bytes())?;
         }
+        [cmd, path, rest @ ..] if cmd == "rgb" => {
+            let text = rgb::preview(&load(path)?, rest)?;
+            io::stdout().write_all(text.as_bytes())?;
+        }
         [cmd, path] if cmd == "snapshot" => {
             let dev = Device::open(&discover()?)?;
             let data = capture(|h| dev.query(h))?;
@@ -178,7 +183,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(io::Error::other(
-                "Usage: gk68 scan | identity | snapshot FILE | decode FILE [--all] | diff OLD NEW",
+                "Usage: gk68 scan | identity | snapshot FILE | decode FILE [--all] | diff OLD NEW | rgb FILE [CHANGES]",
             ));
         }
     }

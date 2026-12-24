@@ -164,13 +164,60 @@ so OS mode does not explain it. Meaning unknown. Do not treat these two
 bytes as settings or restore them. A change between passes would make a
 snapshot fail, which is intended.
 
+### Main RGB write (vendor code only, never sent)
+
+Source: setLightSetting in the v4 common driver, and ___encodeCmd, sendMsg
+and vendorSleep in the v4 index bundle, both matching the hashes above.
+Nothing in this section has been observed on the keyboard. The CLI can
+preview the frame offline but has no code to send it. The first live write needs explicit approval.
+
+| Byte | Field |
+| --- | --- |
+| 0 | 07 |
+| 1 | Mode, same table as reply 87 |
+| 2 | 4 minus UI speed |
+| 3 | Brightness |
+| 4 | Option in the high nibble, color mode in the low. 7 custom, 8 dazzle |
+| 5–7 | R G B |
+| 8 | 255 minus the low byte of the sum of bytes 0 through 7 |
+| 9–63 | Zero |
+
+Reads put the checksum at byte 7 over bytes 0 through 6 (vendor Bit7).
+This write uses byte 8 over bytes 0 through 7 (Bit8) because byte 7 is blue.
+Using the read framing here would overwrite blue. Bytes 1 through 7 have
+the same layout as reply 87, so a captured reply can be compared with an
+intended write field by field. For the captured setting the frame is
+07 06 02 04 08 96 96 96 22, then zeros.
+
+Exceptions to byte 4: custom picture (13) stores only the option nibble,
+and forces RGB to 00 c8 c8. Music modes 20 and 22 use 0 for dazzle or 4.
+Screen color (21) sends 0. The UI sends white ffffff as fafffa.
+
+The v4 index entry for model 2967 uses lightLayout b. It allows brightness
+0–4 and speed 0–4, with option counts wave 4, snake 2, kaleidoscope 2, line
+wave 2, circle wave 2 and custom picture 5. Steady, custom picture and
+screen color take no speed. Modes 20, 23, 24 and 25 are in the common mode
+table but not offered for this model. The offline rgb preview enforces these
+limits and also omits the host-fed modes 21 and 22. Off is previewed with
+brightness 0, UI speed 0 and custom color mode, following the vendor UI.
+
+sendMsg waits 10 ms, sends one feature report and reads no reply. The
+setter then waits 100 ms. Success means only that the transfer succeeded,
+so verification requires a separate 87 read. The setter sends no separate
+save command. Whether the firmware writes flash on each 07 is unknown.
+Avoid repeated writes such as animation until that is understood.
+
+The same driver defines 01 as reset and ac as flash chip erase. The base
+class defines 30 as OLED bootloader entry. Never send these.
+
 ### Live verification and remaining gaps
 
 The expanded GK68 capture has 409 reports plus identity per pass. All
 146 original reports and identity matched. The two passes agreed on all
 groups. The profile, rate, power, debounce, options, auto_os, features and
 rf replies are byte-identical to their requests. A value such as 8000 Hz
-is therefore provisional. The later OS toggle above resolves options only. Keymaps contain zero macro references, yet the
+is therefore provisional. The later OS toggle above resolves options only.
+Keymaps contain zero macro references, yet the
 slot reads include nonuniform data. Treat the backup as private.
 
 No stored calibration getter was confirmed. v4's calibration loop uses

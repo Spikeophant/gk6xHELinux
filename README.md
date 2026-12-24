@@ -42,6 +42,20 @@ the keyboard's own Fn shortcut, take another, and diff them. A reply that
 stops matching its request shows the read returns device data. No change
 proves nothing: the shortcut may not affect that report.
 
+## Preview an RGB change
+
+```fish
+target/debug/gk68 rgb backups/gk68-v2.json
+target/debug/gk68 rgb backups/gk68-v2.json --mode steady --color 7850DC --brightness 3
+```
+
+`rgb` prints the bytes the vendor app would send for a main lighting change,
+plus the snapshot's setting as a restore frame. It is offline and has no way
+to send either one. Flags: `--mode NAME`, `--speed 0-4`, `--brightness 0-4`,
+`--option N`, and either `--color RRGGBB` or `--dazzle`. An unknown mode name
+lists the valid ones. Unspecified fields keep the snapshot's values, except
+that a mode change resets the option.
+
 ## Capture over USB
 
 Close qmk.top and any other configurators first. On a new Fedora workstation,
