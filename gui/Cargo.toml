@@ -1,0 +1,12 @@
+[package]
+name = "gk68-gui"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gk68 = { path = ".." }
+# Software rendering is plenty for a keyboard, and needs no GPU stack.
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "thread-pool", "wayland", "x11"] }
+
+[dev-dependencies]
+iced_test = "0.14"

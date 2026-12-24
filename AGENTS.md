@@ -35,8 +35,10 @@ with evidence, distinguishing vendor code from actual wired observations.
   backup coverage and recovery for the affected state.
 - Test offline first with cargo test --locked. Keep live tests separate. Close
   other configurators during captures. No concurrent device requests.
-- Review and stage changes. The owner authors commits. Keep future GUI separate
-  from transport and use the CyberPastel desktop palette.
+- Review and stage changes. The owner authors commits. The library holds
+  everything that touches the keyboard. The CLI and gui/ (iced) are front ends
+  that only call its checked functions. Keep raw sending private to it. Use the
+  CyberPastel desktop palette. Test the GUI headless with iced_test.
 - Keep decode offline and support both unversioned Python/Rust files and
   schema 2. Keep the capture and validation plans in sync. Never use a
   snapshot to supply hardware command bytes.

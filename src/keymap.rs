@@ -17,7 +17,7 @@ pub const TEST_LAYER: u8 = 3;
 pub const MAIN_LAYER: u8 = 0;
 
 /// Empty, one plain key or modifier, or one media key.
-fn actions() -> impl Iterator<Item = u32> {
+pub fn actions() -> impl Iterator<Item = u32> {
     let plain = (4..=82).chain([101]).chain(104..=115).chain(224..=231);
     let media = MEDIA.iter().map(|n| 0x0300_0000 | n << 8);
     std::iter::once(0).chain(plain.map(|n: u32| n << 8)).chain(media)
@@ -94,6 +94,19 @@ pub fn parse_changes(args: &[String]) -> Result<Vec<(usize, u32)>> {
         return Err(Error::other("Expected at least one KEY=ACTION"));
     }
     Ok(changes)
+}
+
+/// The key-set command for these changes, quoted for fish and bash.
+pub fn command(changes: &[(usize, u32)]) -> String {
+    let mut out = String::from("target/debug/gk68 key-set");
+    for &(i, value) in changes {
+        // The = key needs its name, because = separates key and action.
+        let key = position(i);
+        let key = if key == "=" { "equal" } else { &key };
+        let value = if value == 0 { "none".into() } else { binding(value) };
+        write!(out, " \"{key}={value}\"").unwrap();
+    }
+    out
 }
 
 /// Something to type that uses none of the changed keys.
@@ -224,6 +237,19 @@ mod tests {
             (3, 3, 0x0900_0000),
         ] {
             assert!(KeyFrame::new(layer, i, value).is_err(), "{layer} {i} {value:x}");
+        }
+    }
+
+    #[test]
+    fn command_reads_back_as_the_same_changes() {
+        for i in (0..128).filter(|&i| is_target(i)) {
+            for value in actions() {
+                let text = command(&[(i, value)]);
+                let arg = text.strip_prefix("target/debug/gk68 key-set \"").unwrap();
+                let arg = arg.strip_suffix('"').unwrap();
+                assert!(!arg.contains(['"', '$', '\\', '`', '!']), "{arg}");
+                assert_eq!(parse_changes(&[arg.into()]).unwrap(), [(i, value)], "{arg}");
+            }
         }
     }
 

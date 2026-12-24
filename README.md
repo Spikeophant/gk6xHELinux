@@ -89,6 +89,16 @@ On the one board tested, `switch-all mechanical` with `debounce-set 10` cut
 double presses from 18 in 1,814 to 1 in 865. Debounce 5 made no clear
 difference.
 
+## Window
+
+```fish
+cargo run -p gk68-gui
+```
+
+Shows the keys and Fn combos the board holds, and lets you plan remaps by
+clicking. It only reads. To apply a plan, run the `key-set` command it gives
+you, then press Read again. Close other configurators first.
+
 ## Reprogram keys
 
 `keymap` is an offline preview. `key-set` changes the keyboard. Close other

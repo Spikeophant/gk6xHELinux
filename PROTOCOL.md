@@ -343,8 +343,9 @@ go to an unused layer and be followed by a check of all layers and both Fn maps.
 
 Result on 2026-12-23: key-test set Caps Lock to Esc on layer 3 and back. Both
 writes read back exactly, with no change on any other layer or Fn map. A full
-snapshot afterwards matched the one from before in all 96 groups. Layer 0 and
-the effect of a remap on typing are not yet tested.
+snapshot afterwards matched the one from before in all 96 groups. The owner then
+ran key-set on layer 0 and confirmed that Caps Lock sends Esc and the knob press
+plays and pauses, so slot 92 is the knob press.
 
 ### Switch stability
 
@@ -438,7 +439,8 @@ was no matching run before the change, so this is encouraging, not proof.
 The owner's board has a rotary knob and no Insert key. The vendor base map puts
 Insert at slot 85, and decode still shows that name. Slots 90 to 92 hold volume
 down, volume up and mute, so they are probably the knob, and slot 85 is
-probably unused. Neither is confirmed by turning or pressing it.
+probably unused. The press
+is confirmed, turning is not. The vendor drawing puts Insert outside the grid.
 
 ### Live verification and remaining gaps
 

@@ -92,6 +92,21 @@ fn show(out: &mut impl Write, from: &Maps, changes: &[Change]) {
     }
 }
 
+/// Assignments by matrix slot, as read from the keyboard.
+#[derive(Clone, Debug)]
+pub struct Keys {
+    pub main: Vec<u32>,
+    pub fn_win: Vec<u32>,
+    pub fn_mac: Vec<u32>,
+}
+
+/// Read only. Same checks as before a write.
+pub fn read_keys(dev: &mut impl Port) -> Result<Keys> {
+    let (_, maps) = preflight(dev, &mut std::io::sink())?;
+    let list = |n: usize| (0..128).map(|i| get(&maps[n], i)).collect();
+    Ok(Keys { main: list(0), fn_win: list(16), fn_mac: list(17) })
+}
+
 pub fn key_set(
     dev: &mut impl Port,
     wanted: &[Change],
@@ -344,6 +359,17 @@ mod tests {
 
     fn restore(dev: &mut Sim, file: &Value) -> Result<()> {
         key_restore(dev, file, |_| (), &mut vec![])
+    }
+
+    #[test]
+    fn read_keys_takes_the_right_maps_and_never_writes() {
+        let mut dev = sim();
+        dev.maps[0][14] = 0x29;
+        dev.maps[16][14] = 0x2a;
+        dev.maps[17][14] = 0x2b;
+        let keys = read_keys(&mut dev).unwrap();
+        assert_eq!((keys.main[3], keys.fn_win[3], keys.fn_mac[3]), (0x2900, 0x2a00, 0x2b00));
+        assert!(dev.writes.is_empty());
     }
 
     #[test]
