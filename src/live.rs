@@ -1,8 +1,9 @@
-//! The only code that changes the keyboard, limited to main RGB frames.
+//! Main RGB writes. Picture writes are in live_theme.
 //! Restore values come from a fresh read, or from a file saved here from one.
 //! Snapshot files are never accepted.
 use crate::decode::lights;
 use crate::rgb::{Changes, Frame, Mode, apply, current};
+use crate::theme::PictureFrame;
 use crate::snapshot::{Header, parse_page};
 use crate::{Page, Result, hex, identity, packet};
 use serde_json::{Value, json};
@@ -11,7 +12,7 @@ use std::time::Duration;
 
 const READ_RGB: Header = [0x87, 0, 0, 0, 0];
 /// The vendor setter waits this long after each write.
-const SETTLE: Duration = Duration::from_millis(100);
+pub const SETTLE: Duration = Duration::from_millis(100);
 /// Time to see the change before it is undone.
 const HOLD: Duration = Duration::from_secs(2);
 const RESTORE_ATTEMPTS: usize = 2;
@@ -19,6 +20,7 @@ const RESTORE_ATTEMPTS: usize = 2;
 pub trait Port {
     fn query(&mut self, header: Header) -> Result<Page>;
     fn write_rgb(&mut self, frame: &Frame) -> Result<()>;
+    fn write_picture(&mut self, frame: &PictureFrame) -> Result<()>;
 }
 
 fn read_rgb(dev: &mut impl Port) -> Result<Page> {
@@ -30,7 +32,7 @@ fn read_rgb(dev: &mut impl Port) -> Result<Page> {
 }
 
 /// Write, wait, read back. The whole reply must match, not only the new field.
-fn write_checked(
+pub fn write_checked(
     dev: &mut impl Port,
     frame: &Frame,
     expected: &Page,
@@ -50,7 +52,7 @@ fn write_checked(
 }
 
 /// Identity plus two equal RGB reads. Runs before every write.
-fn preflight(dev: &mut impl Port) -> Result<(Value, Page)> {
+pub fn preflight(dev: &mut impl Port) -> Result<(Value, Page)> {
     let id = identity(dev.query([0x8f, 0, 0, 0, 0])?)?;
     let page = read_rgb(dev)?;
     if read_rgb(dev)? != page {
@@ -59,11 +61,11 @@ fn preflight(dev: &mut impl Port) -> Result<(Value, Page)> {
     Ok((id, page))
 }
 
-fn fields(page: &Page) -> Result<([u8; 7], &'static Mode)> {
+pub fn fields(page: &Page) -> Result<([u8; 7], &'static Mode)> {
     current(page, *page == packet(READ_RGB)?[1..])
 }
 
-fn record(kind: &str, id: &Value, page: &Page, restore: &Frame) -> Value {
+pub fn record(kind: &str, id: &Value, page: &Page, restore: &Frame) -> Value {
     json!({
         "kind": kind,
         "identity": id,
@@ -278,6 +280,10 @@ mod tests {
                 self.rgb[4] ^= 1;
             }
             Ok(page)
+        }
+
+        fn write_picture(&mut self, _: &PictureFrame) -> Result<()> {
+            panic!("RGB commands must not write pictures");
         }
 
         fn write_rgb(&mut self, frame: &Frame) -> Result<()> {

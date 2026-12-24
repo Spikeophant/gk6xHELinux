@@ -1,7 +1,7 @@
 # GK68 wired inspection
 
 The Rust CLI targets the Skyloong GK68 (model 2967, USB version 0x0405).
-It can change the main lighting and nothing else. Build with Rust 2024 (rustc 1.88+)
+It can change the main lighting and custom picture slot 4, nothing else. Build with Rust 2024 (rustc 1.88+)
 and Fedora hidapi (`libhidapi-hidraw.so.0`).
 
 ## Inspect a saved snapshot
@@ -79,6 +79,38 @@ send exact values.
 `rgb-restore` accepts only unedited files from `rgb-set` or `rgb-test` for the
 same model and firmware. If either command reports that a write was not
 verified, the lighting may have changed. Nothing is retried automatically.
+
+## Preview a per-key theme
+
+```fish
+target/debug/gk68 theme themes/cyberpastel.json
+```
+
+`theme` draws the keyboard in the theme's colors and prints the seven requests
+that would store it in custom picture slot 4, or another with `--slot 0-4`. It
+is offline and sends nothing. A theme names its colors, sets a default and
+lists the keys that differ. An unknown key name lists the valid ones. Colors
+are normal screen colors, converted for the LEDs like `rgb-set --color`.
+
+## Put a theme on the keyboard
+
+These change the keyboard. Close other configurators first and do not unplug
+it or press Ctrl-C while they run.
+
+```fish
+target/debug/gk68 theme-set themes/cyberpastel.json
+target/debug/gk68 theme-restore ~/.local/state/gk68/theme-1234567890123.json
+```
+
+`theme-set` saves all five pictures and the lighting, prints the undo command,
+writes slot 4, checks all five pictures, then switches the lighting to slot 4.
+`--brightness 1-4` is optional, and required if lighting is off. `theme-restore`
+puts slot 4 back. If slot 4 is on display it returns to the saved lighting
+first, otherwise the lighting is left alone.
+
+A picture takes seven requests, so an interruption can leave slot 4 partly
+written. Both commands report anything unverified and never retry a write. Run
+`theme-restore` with the saved file to recover.
 
 ## Live RGB write test
 

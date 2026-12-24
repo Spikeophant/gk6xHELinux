@@ -1,0 +1,20 @@
+{
+  "name": "CyberPastel",
+  "colors": {
+    "purple": "7850DC",
+    "cyan": "64E1D2",
+    "lilac": "C8A5FF",
+    "orchid": "F091EB"
+  },
+  "default": "purple",
+  "keys": {
+    "orchid": ["Esc"],
+    "lilac": [
+      "Tab", "Caps Lock", "L Shift", "L Ctrl", "L Super", "L Alt",
+      "Backspace", "Enter", "R Shift", "R Alt", "Fn", "R Ctrl"
+    ],
+    "cyan": [
+      "Insert", "Delete", "Page Up", "Page Down", "Up", "Down", "Left", "Right"
+    ]
+  }
+}

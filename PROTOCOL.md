@@ -242,6 +242,24 @@ Avoid repeated writes such as animation until that is understood.
 The same driver defines 01 as reset and ac as flash chip erase. The base
 class defines 30 as OLED bootloader entry. Never send these.
 
+### Custom picture write (vendor code only, not yet observed)
+
+Source: _setLightPic and setLightPic in the v4 common driver. Seven requests,
+each with the byte 7 checksum and no reply:
+
+0c slot ff page length last 00 checksum, then 56 data bytes.
+
+Slot is 0–4 and page 0–6. Length is 38 (56), or 2a (42) on page 6, where last
+is 1. That covers 378 bytes, matrix slots 0–125 as RGB triples in the same
+order as the 8c reply. Slots 126 and 127 are not sent. The vendor starts from
+an all-black picture, so keys it does not list are cleared. It does not remap
+white here, waits 10 ms before each request and 100 ms after the last. Mode 13
+with the slot as its option shows the picture. What a partial transfer leaves
+behind, and whether each request reaches flash, are unknown.
+
+Slots 0–89 are 15 columns of 6 rows, slot = column * 6 + row. In the captures
+all five pictures are unchanged by the RGB tests. Slot 4 is all black.
+
 ### Vendor action names
 
 The v4 index bundle has a table naming four-byte key assignments. These are
@@ -310,4 +328,4 @@ live travel samples and calibration commands. Neither is used here.
 There is no verified read path for dynamic RGB frames or for selecting
 inactive magnetic profiles without changing state. These gaps, unverified
 macro tails, ambiguous settings and lack of a tested restore prevent
-claiming a complete recovery image. All writes except main RGB remain disabled.
+claiming a complete recovery image. All writes except main RGB and picture slot 4 remain disabled.

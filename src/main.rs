@@ -2,13 +2,15 @@ mod decode;
 mod diff;
 mod layout;
 mod live;
+mod live_theme;
 mod rgb;
 mod snapshot;
+mod theme;
 use serde_json::{Value, json};
 use snapshot::capture;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -125,14 +127,25 @@ impl live::Port for Device {
         Device::query(self, header)
     }
 
-    // The only setter. It accepts nothing but a range-checked main RGB frame.
+    // The only setters. Each accepts only its own checked frame type.
     fn write_rgb(&mut self, frame: &rgb::Frame) -> Result<()> {
+        self.send(frame.bytes())
+    }
+
+    fn write_picture(&mut self, frame: &theme::PictureFrame) -> Result<()> {
+        self.send(frame.bytes())
+    }
+}
+
+impl Device {
+    /// Private to the two setters above. Callers never supply raw bytes.
+    fn send(&self, bytes: &Page) -> Result<()> {
         let mut request = [0u8; 65];
-        request[1..].copy_from_slice(frame.bytes());
+        request[1..].copy_from_slice(bytes);
         std::thread::sleep(Duration::from_millis(10));
         // Handle stays open and the buffer spans the full transfer.
         if unsafe { hid_send_feature_report(self.0, request.as_ptr(), 65) } != 65 {
-            return Err(io::Error::other("RGB write failed"));
+            return Err(io::Error::other("Feature write failed"));
         }
         Ok(())
     }
@@ -179,7 +192,7 @@ fn save(path: &str, data: &Value) -> Result<()> {
 }
 
 /// A new file name under the user's state directory for the replaced setting.
-fn rgb_backup_path() -> Result<String> {
+fn backup_path(prefix: &str) -> Result<String> {
     let base = match (std::env::var("XDG_STATE_HOME"), std::env::var("HOME")) {
         (Ok(dir), _) if dir.starts_with('/') => PathBuf::from(dir),
         (_, Ok(home)) if home.starts_with('/') => PathBuf::from(home).join(".local/state"),
@@ -193,7 +206,7 @@ fn rgb_backup_path() -> Result<String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(io::Error::other)?;
-    let path = dir.join(format!("rgb-{}.json", now.as_millis()));
+    let path = dir.join(format!("{prefix}-{}.json", now.as_millis()));
     path.into_os_string()
         .into_string()
         .map_err(|_| io::Error::other("State directory is not valid UTF-8"))
@@ -233,6 +246,16 @@ fn main() -> Result<()> {
             let text = rgb::preview(&load(path)?, rest)?;
             io::stdout().write_all(text.as_bytes())?;
         }
+        [cmd, path, rest @ ..] if cmd == "theme" && matches!(rest.len(), 0 | 2) => {
+            let slot = match rest {
+                [flag, slot] if flag == "--slot" => theme::parse_slot(slot)?,
+                [] => 4,
+                _ => return Err(io::Error::other("Usage: gk68 theme FILE [--slot 0-4]")),
+            };
+            let theme = theme::Theme::parse(&serde_json::from_slice(&fs::read(path)?)?)?;
+            let ansi = io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+            io::stdout().write_all(theme::preview(&theme, slot, ansi).as_bytes())?;
+        }
         [cmd, path, flag] if cmd == "rgb-test" && flag == "--write" => {
             let mut dev = Device::open(&discover()?)?;
             let save = |v: &Value| save(path, v);
@@ -241,7 +264,7 @@ fn main() -> Result<()> {
         }
         [cmd, rest @ ..] if cmd == "rgb-set" && !rest.is_empty() => {
             let changes = rgb::parse(rest)?;
-            let path = rgb_backup_path()?;
+            let path = backup_path("rgb")?;
             let mut dev = Device::open(&discover()?)?;
             let keep = |v: &Value| {
                 save(&path, v)?;
@@ -255,6 +278,37 @@ fn main() -> Result<()> {
                 std::thread::sleep,
                 &mut io::stdout(),
             )?;
+        }
+        [cmd, path, rest @ ..]
+            if cmd == "theme-set"
+                && (rest.is_empty() || (rest.len() == 2 && rest[0] == "--brightness")) =>
+        {
+            let theme = theme::Theme::parse(&serde_json::from_slice(&fs::read(path)?)?)?;
+            let mut request = ["--mode", "picture", "--option", "4"]
+                .map(String::from)
+                .to_vec();
+            request.extend_from_slice(rest);
+            let changes = rgb::parse(&request)?;
+            let saved = backup_path("theme")?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&saved, v)?;
+                println!("Undo with  gk68 theme-restore {saved}");
+                Ok(())
+            };
+            live_theme::theme_set(
+                &mut dev,
+                &theme.picture(),
+                &changes,
+                keep,
+                std::thread::sleep,
+                &mut io::stdout(),
+            )?;
+        }
+        [cmd, path] if cmd == "theme-restore" => {
+            let file = serde_json::from_slice(&fs::read(path)?)?;
+            let mut dev = Device::open(&discover()?)?;
+            live_theme::theme_restore(&mut dev, &file, std::thread::sleep, &mut io::stdout())?;
         }
         [cmd, path] if cmd == "rgb-restore" => {
             let file = serde_json::from_slice(&fs::read(path)?)?;
@@ -272,7 +326,8 @@ fn main() -> Result<()> {
             return Err(io::Error::other(
                 "Usage: gk68 scan | identity | dynamic-light | snapshot FILE | decode FILE [--all] \
                  | diff OLD NEW | rgb FILE [CHANGES] | rgb-test NEW_FILE --write \
-                 | rgb-set CHANGES | rgb-restore FILE",
+                 | rgb-set CHANGES | rgb-restore FILE | theme FILE [--slot 0-4] \
+                 | theme-set FILE [--brightness 1-4] | theme-restore SAVED_FILE",
             ));
         }
     }

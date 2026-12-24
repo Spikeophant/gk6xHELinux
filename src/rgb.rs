@@ -96,7 +96,7 @@ fn level(flag: &str, text: &str) -> Result<u8> {
     }
 }
 
-fn parse_color(text: &str) -> Result<[u8; 3]> {
+pub fn parse_color(text: &str) -> Result<[u8; 3]> {
     let digits = text.strip_prefix('#').unwrap_or(text);
     if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(invalid("Colors are RRGGBB"));
@@ -109,7 +109,7 @@ fn parse_color(text: &str) -> Result<[u8; 3]> {
 /// The LEDs look linear, so sRGB values wash out. Undo the sRGB curve and
 /// scale the strongest channel to 255. This keeps hue and saturation and
 /// leaves intensity to --brightness.
-fn for_leds(screen: [u8; 3]) -> [u8; 3] {
+pub fn for_leds(screen: [u8; 3]) -> [u8; 3] {
     let linear = screen.map(|c| {
         let c = f64::from(c) / 255.;
         if c <= 0.04045 {

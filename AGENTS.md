@@ -12,6 +12,11 @@ with evidence, distinguishing vendor code from actual wired observations.
   for the same model and firmware. Snapshots never supply write values.
   The owner runs live writes. Agents do not. Any other setter, or wider use of
   07, needs new explicit approval. Leave the read allowlist free of setters.
+- The owner approved opcode 0c (custom picture) on 2026-12-23 for slot 4 only, sent
+  by theme-set and theme-restore as theme::PictureFrame. Both read all pictures
+  twice first and verify all five after. theme-set saves them before writing.
+  Both may also send 07 to show slot 4 or to return to the saved lighting.
+  Slots 0 to 3 are never written. The owner runs these too. Agents do not.
 - The owner approved the 94 read (dynamic-light command) on 2026-12-23. Its
   setter 14 and the color stream 0f are not approved.
 - Never flash, enter bootloader, reset, pair,
