@@ -351,7 +351,10 @@ plays and pauses, so slot 92 is the knob press.
 
 Fn result on 2026-12-24: fn-test set Fn+A in the Mac map to Esc and cleared it.
 The owner reported a pass, which means both writes read back exactly with no change
-on any layer or in the Windows map. Fn combos in use have not been written yet.
+on any layer or in the Windows map. The owner then remapped
+combos in use and reported that moving the brightness controls works, although
+the printed manual says they cannot be changed. So the firmware takes lighting
+actions (0d02xx00) from the Fn map and does not tie them to fixed keys.
 
 ### Switch stability
 
