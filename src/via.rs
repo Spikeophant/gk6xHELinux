@@ -25,9 +25,26 @@ pub struct Board {
     pub cols: u8,
     /// Matrix places in the order they sit on the board, row by row.
     pub keys: &'static [&'static [(u8, u8)]],
+    /// Width and the space in front, in key units, where not 1 and 0.
+    pub shapes: &'static [((u8, u8), f32, f32)],
+    /// The knob press, one of the keys.
+    pub knob: (u8, u8),
+    pub layers: &'static [&'static str],
     /// Names of the maker's own keycodes, from 7e00 up.
     pub custom: &'static [&'static str],
     pub effects: &'static [&'static str],
+}
+
+impl Board {
+    pub fn shape(&self, at: (u8, u8)) -> (f32, f32) {
+        let found = self.shapes.iter().find(|shape| shape.0 == at);
+        found.map_or((1.0, 0.0), |&(_, width, gap)| (width, gap))
+    }
+}
+
+/// Whether it is plugged in. Sends nothing.
+pub fn attached(board: &Board) -> bool {
+    find(&board.usb).is_ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -318,7 +335,7 @@ pub fn render(state: &State, board: &Board) -> String {
         out += &format!("Knob turning: {e}\n");
     }
     for (n, layer) in state.layers.iter().enumerate() {
-        out += &format!("\nLayer {n}\n");
+        out += &format!("\nLayer {n} {}\n", board.layers.get(n).unwrap_or(&""));
         let at = |&(row, col): &(u8, u8)| layer[usize::from(row) * usize::from(board.cols) + usize::from(col)];
         let turns = state.knob.as_ref().ok().map(|knob| knob[n]);
         if board.keys.iter().flat_map(|row| row.iter()).all(|key| at(key) <= 1)
@@ -417,7 +434,7 @@ mod tests {
         assert!(state.knob.as_ref().unwrap_err().contains("does not support"));
         assert!(state.lighting.as_ref().unwrap_err().contains("too old"));
         let text = render(&state, &IF68);
-        assert!(text.contains(" | Q | ") && text.contains("Layer 1\n  nothing assigned"), "{text}");
+        assert!(text.contains(" | Q | ") && text.contains("Layer 1 Mac\n  nothing assigned"), "{text}");
     }
 
     #[test]
@@ -460,9 +477,10 @@ mod tests {
             (0x5221, "Hold layer 1"),
             (0x782a, "Effect slower"),
             (0x784c, "Effect slower"),
-            (0x7e00, "2.4G"),
-            (0x7e16, "LVGL_OPEN"),
-            (0x7e17, "0x7e17"),
+            (0x7e00, "2.4 GHz"),
+            (0x7e16, "Screen restart"),
+            (0x7e1d, "Knob mode"),
+            (0x7e1e, "0x7e1e"),
             (0x7c00, "BOOTLOADER"),
             (0x5600, "0x5600"),
         ] {

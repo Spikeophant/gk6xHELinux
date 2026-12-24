@@ -14,7 +14,6 @@ pub const IF68: Board = Board {
     },
     rows: 5,
     cols: 16,
-    // The last one in the first row is the knob press.
     keys: &[
         &[
             (0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 6), (0, 7), (0, 8), (0, 9),
@@ -36,10 +35,26 @@ pub const IF68: Board = Board {
             (4, 0), (4, 1), (4, 2), (4, 5), (4, 9), (4, 10), (4, 13), (4, 14), (4, 15),
         ],
     ],
+    // The rest are one unit wide with nothing in front.
+    shapes: &[
+        ((0, 13), 2.0, 0.0), ((4, 7), 1.0, 0.2), ((1, 0), 1.5, 0.0), ((1, 13), 1.5, 0.0),
+        ((2, 0), 1.75, 0.0), ((2, 13), 2.25, 0.0), ((3, 0), 2.25, 0.0), ((3, 13), 1.75, 0.0),
+        ((4, 0), 1.25, 0.0), ((4, 1), 1.25, 0.0), ((4, 2), 1.25, 0.0), ((4, 5), 6.25, 0.0),
+        ((4, 9), 1.25, 0.0), ((4, 10), 1.25, 0.0), ((4, 13), 1.0, 0.5),
+    ],
+    knob: (4, 7),
+    // Fn+A goes to layer 0 and Fn+S to layer 1. Their Fn keys hold 2 and 3.
+    layers: &["Windows", "Mac", "Fn (Windows)", "Fn (Mac)"],
+    // Up to Screen restart as in Yunzii's file. Capitals are not to be assigned.
+    // The other seven are not in the file. Their names are what the manual says
+    // about the keys that held them in the first read, on 2026-12-24.
     custom: &[
-        "2.4G", "BLE1", "BLE2", "BLE3", "USB", "BAT", "WLO", "SIX_N", "IOS_SIRI", "RTOG",
-        "U_EE_CLR", "KEY_DEB", "KbPrSlp", "KbdSecS", "HOME_MODE", "KEY_MODE", "GIF_MODE",
-        "LOOP_MODE", "GIF_CHAGE", "SHUTDOWN", "LVGL_BOOT", "RESET_BOOT", "LVGL_OPEN",
+        "2.4 GHz", "Bluetooth 1", "Bluetooth 2", "Bluetooth 3", "USB mode", "Battery check",
+        "Win lock", "6-key/NKRO", "Siri", "Light on/off", "RESET KEYBOARD", "Debounce step",
+        "Sleep", "Deep sleep", "Screen home", "Screen typing", "Screen GIF", "Screen next mode",
+        "Screen next GIF", "Screen on/off", "SCREEN BOOT", "SCREEN RESET", "Screen restart",
+        "12/24 hour", "Screen picture", "White light", "Knob left", "Knob right", "Knob press",
+        "Knob mode",
     ],
     effects: &[
         "none", "solid color", "alphas mods", "gradient up down", "gradient left right",
@@ -68,6 +83,18 @@ mod tests {
         keys.sort();
         keys.dedup();
         assert_eq!(keys.len(), 64);
-        assert_eq!((IF68.custom.len(), IF68.effects.len()), (23, 46));
+        assert!(keys.contains(&IF68.knob));
+        assert!(IF68.shapes.iter().all(|(at, ..)| keys.contains(at)));
+        assert_eq!((IF68.custom.len(), IF68.effects.len()), (30, 46));
+    }
+
+    #[test]
+    fn rows_are_as_wide_as_in_the_file() {
+        let widths = IF68.keys.iter().map(|row| {
+            row.iter().map(|&at| IF68.shape(at)).map(|(width, gap)| width + gap).sum::<f32>()
+        });
+        for (got, want) in widths.zip([16.2, 15.0, 15.0, 15.0, 16.0]) {
+            assert!((got - want).abs() < 0.01, "{got} {want}");
+        }
     }
 }

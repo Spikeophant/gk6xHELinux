@@ -128,8 +128,8 @@ retired; use `switch-all`.
 
 ## Yunzii IF68
 
-`gk68 if68-read` shows the keys, knob and lighting of a wired Yunzii IF68 over
-VIA. It only reads. Close VIA in the browser first.
+`gk68 if68-read` and the IF68 button in the window show the keys, knob and
+lighting of a wired Yunzii IF68 over VIA. They only read. Close VIA in the browser first.
 
 ## Limits
 

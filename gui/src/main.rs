@@ -3,6 +3,7 @@
 mod board;
 mod lighting;
 mod settings;
+mod via;
 mod writer;
 
 use gk68::decode::{binding, position};
@@ -38,6 +39,12 @@ const ERROR: Color = iced::color!(0xF06478);
 
 const SCALE: f32 = 1.3;
 const PHRASE_BOX: &str = "phrase";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Keyboard {
+    Gk68,
+    If68,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum View {
@@ -106,6 +113,13 @@ struct Job {
 }
 
 struct App {
+    /// The one on display. The rest of this struct is about the GK68, except
+    /// the three fields after this one.
+    keyboard: Keyboard,
+    via: via::Status,
+    layer: usize,
+    /// Matrix row and column of the picked key.
+    place: Option<(u8, u8)>,
     job: Option<Job>,
     /// How the last write ended.
     outcome: Option<Result<&'static str, String>>,
@@ -132,6 +146,10 @@ struct App {
 #[derive(Clone, Debug)]
 enum Message {
     Read,
+    Use(Keyboard),
+    ViaLoaded(Result<gk68::via::State, String>),
+    ShowLayer(usize),
+    SelectPlace((u8, u8)),
     Loaded(Result<Board, String>),
     Show(View),
     Select(usize),
@@ -176,6 +194,10 @@ fn read_board() -> Result<Board, String> {
 impl App {
     fn new(status: Status) -> Self {
         Self {
+            keyboard: Keyboard::Gk68,
+            via: via::Status::Reading,
+            layer: 0,
+            place: None,
             job: None,
             outcome: None,
             undo: vec![],
@@ -198,6 +220,7 @@ impl App {
         let mut app = Self::new(Status::Reading);
         let dir = std::env::home_dir().map(|home| home.join(".config/gk68/themes"));
         app.themes = lighting::themes(dir.as_deref());
+        app.keyboard = via::first();
         (app, Task::done(Message::Read))
     }
 
@@ -314,6 +337,27 @@ impl App {
             self.copied = false;
         }
         match message {
+            Message::Read if self.keyboard == Keyboard::If68 => {
+                self.via = via::Status::Reading;
+                return Task::perform(async { via::read() }, Message::ViaLoaded);
+            }
+            // Never while a read runs, so no two can overlap.
+            Message::Use(keyboard) if keyboard != self.keyboard && !self.reading() => {
+                self.keyboard = keyboard;
+                self.outcome = None;
+                let ready = match keyboard {
+                    Keyboard::Gk68 => matches!(self.status, Status::Ready(_)),
+                    Keyboard::If68 => matches!(self.via, via::Status::Ready(_)),
+                };
+                if !ready {
+                    return self.update(Message::Read);
+                }
+            }
+            Message::Use(_) => {}
+            Message::ViaLoaded(Ok(state)) => self.via = via::Status::Ready(state),
+            Message::ViaLoaded(Err(e)) => self.via = via::Status::Failed(e),
+            Message::ShowLayer(n) => self.layer = n,
+            Message::SelectPlace(at) => self.place = Some(at),
             Message::Read => {
                 self.status = Status::Reading;
                 return Task::perform(async { read_board() }, Message::Loaded);
@@ -501,6 +545,14 @@ impl App {
         }
     }
 
+    /// Whether the keyboard on display is being read.
+    fn reading(&self) -> bool {
+        match self.keyboard {
+            Keyboard::Gk68 => matches!(self.status, Status::Reading),
+            Keyboard::If68 => matches!(self.via, via::Status::Reading),
+        }
+    }
+
     /// The active one, or 0 while it is not known.
     fn profile(&self) -> u8 {
         match &self.status {
@@ -538,15 +590,27 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let (dot, state) = match &self.status {
-            _ if self.job.is_some() => (ORCHID, "Writing to the keyboard"),
-            Status::Reading => (LILAC, "Reading the keyboard..."),
-            Status::Ready(_) => (SUCCESS, "Connected, showing what the board holds"),
-            Status::Failed(_) => (ERROR, "Not connected"),
+        let reading = self.reading();
+        let failed = match self.keyboard {
+            Keyboard::Gk68 => matches!(self.status, Status::Failed(_)),
+            Keyboard::If68 => matches!(self.via, via::Status::Failed(_)),
         };
-        let reading = matches!(self.status, Status::Reading);
+        let (dot, state) = match () {
+            _ if self.job.is_some() => (ORCHID, "Writing to the keyboard"),
+            _ if reading => (LILAC, "Reading the keyboard..."),
+            _ if failed => (ERROR, "Not connected"),
+            _ => (SUCCESS, "Connected, showing what the board holds"),
+        };
+        let pick = |name, keyboard| {
+            let on = self.keyboard == keyboard;
+            button(text(name).size(20).color(if on { LILAC } else { MUTED }))
+                .padding([4, 12])
+                .style(move |_, _| face(if on { RAISED } else { BG }, if on { EDGE } else { BG }, 1.0, TEXT))
+                .on_press(Message::Use(keyboard))
+        };
         let header = row![
-            text("GK68").size(26).color(LILAC),
+            pick("GK68", Keyboard::Gk68),
+            pick("IF68", Keyboard::If68),
             text("●").size(14).color(dot),
             text(state).size(14).color(MUTED),
             space::horizontal(),
@@ -556,6 +620,7 @@ impl App {
         .align_y(Center);
         let body = match &self.status {
             _ if let Some(job) = &self.job => writing(job),
+            _ if self.keyboard == Keyboard::If68 => via::view(self),
             Status::Reading => note("This takes a few seconds. Nothing is written.", MUTED),
             Status::Failed(e) => note(
                 format!("{e}\n\nPlug the keyboard in by USB, close qmk.top, then read again."),
@@ -1159,6 +1224,69 @@ mod tests {
         drive(&mut app, &dev, Order::Profile(1), |_| panic!());
         assert!(matches!(&app.outcome, Some(Err(e)) if e.contains("back and verified")));
         assert!(app.undo.is_empty() && matches!(app.status, Status::Reading));
+    }
+
+    /// Made up: every key sends A, but the knob and one Fn key differ.
+    fn via_state() -> gk68::via::State {
+        let mut layers = vec![vec![4; 80]; 4];
+        layers[0][4 * 16 + 7] = 0x7e1c;
+        layers[2][0] = 0x35;
+        layers[0][3 * 16 + 14] = 0x52;
+        let lighting = gk68::via::Lighting { brightness: 204, effect: 44, speed: 99, hue: 0, saturation: 255 };
+        gk68::via::State {
+            protocol: 12,
+            firmware: 0,
+            layers,
+            knob: Ok(vec![[0xaa, 0xa9]; 4]),
+            lighting: Ok(lighting),
+        }
+    }
+
+    #[test]
+    fn the_if68_shows_its_layers_knob_and_lighting() {
+        let mut app = ready();
+        click(&mut app, "IF68");
+        assert!(app.reading() && ui(&app).find("Reading. Nothing is written.").is_ok());
+        let _ = app.update(Message::ViaLoaded(Ok(via_state())));
+        for words in ["starlight dual sat", "Volume down", "Knob press"] {
+            assert!(ui(&app).find(words).is_ok(), "{words}");
+        }
+        assert!(ui(&app).find("`").is_err());
+        click(&mut app, "Up");
+        assert!(app.place == Some((3, 14)) && ui(&app).find("0x0052").is_ok());
+        click(&mut app, "Fn (Windows)");
+        click(&mut app, "`");
+        assert!(app.place == Some((0, 0)) && ui(&app).find("0x0035").is_ok());
+        // Nothing here can write, and the GK68 is as it was.
+        assert!(ui(&app).find("Apply to keyboard").is_err() && app.job.is_none());
+        click(&mut app, "GK68");
+        assert!(matches!(app.status, Status::Ready(_)) && ui(&app).find("Fn (Mac)").is_ok());
+        // Fewer layers than the one on display.
+        click(&mut app, "IF68");
+        let mut state = via_state();
+        state.layers.truncate(1);
+        state.knob = Err("no knob".into());
+        state.lighting = Err("no lights".into());
+        let _ = app.update(Message::ViaLoaded(Ok(state)));
+        assert!(ui(&app).find("no knob").is_ok() && ui(&app).find("no lights").is_ok());
+    }
+
+    #[test]
+    fn keyboards_do_not_switch_during_a_read_or_write() {
+        let mut app = ready();
+        click(&mut app, "IF68");
+        click(&mut app, "GK68");
+        assert_eq!(app.keyboard, Keyboard::If68);
+        let _ = app.update(Message::ViaLoaded(Err("not found".into())));
+        assert!(ui(&app).find("Not connected").is_ok());
+        click(&mut app, "GK68");
+        assert_eq!(app.keyboard, Keyboard::Gk68);
+        // It was not read, so going back tries again.
+        click(&mut app, "IF68");
+        assert!(app.reading());
+        let (mut app, _) = applying();
+        click(&mut app, "IF68");
+        assert_eq!(app.keyboard, Keyboard::Gk68);
     }
 
     #[test]
@@ -1860,6 +1988,14 @@ mod tests {
             assert!(shot.matches_image(format!("{dir}/{name}.png")).unwrap());
         };
         draw(&app, "keys");
+        let _ = app.update(Message::Use(Keyboard::If68));
+        let _ = app.update(Message::ViaLoaded(via::read().or_else(|_| Ok(via_state()))));
+        for (n, name) in ["if68", "if68-mac", "if68-fn"].iter().enumerate() {
+            let _ = app.update(Message::ShowLayer(n));
+            let _ = app.update(Message::SelectPlace((1, 5)));
+            draw(&app, name);
+        }
+        let _ = app.update(Message::Use(Keyboard::Gk68));
         let mut main = BASE.to_vec();
         (main[86], main[87], main[88]) = (0x4a00, 0x4d00, 0x4c00);
         let _ = app.update(loaded(main));
