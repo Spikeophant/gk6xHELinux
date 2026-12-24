@@ -280,6 +280,17 @@ fn main() -> Result<()> {
             let mut dev = Device::open(&discover()?)?;
             live_theme::theme_restore(&mut dev, &file, std::thread::sleep, &mut io::stdout())?;
         }
+        [cmd, name, flag] if cmd == "rgb-paint" && flag == "--write" => {
+            let paint = rgb::Paint::parse(name)?;
+            let path = backup_path("rgb")?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Saved the current effect only. gk68 rgb-restore {path}");
+                Ok(())
+            };
+            live::paint_effects(&mut dev, paint, keep, std::thread::sleep, &mut io::stdout())?;
+        }
         [cmd, path] if cmd == "rgb-restore" => {
             let file = serde_json::from_slice(&fs::read(path)?)?;
             let mut dev = Device::open(&discover()?)?;
@@ -296,7 +307,8 @@ fn main() -> Result<()> {
             return Err(io::Error::other(
                 "Usage: gk68 scan | identity | dynamic-light | chatter [SECONDS] | snapshot FILE | decode FILE [--all] \
                  | diff OLD NEW | rgb FILE [CHANGES] | rgb-test NEW_FILE --write \
-                 | rgb-set CHANGES | rgb-restore FILE | theme FILE [--slot 0-4] \
+                 | rgb-set CHANGES | rgb-restore FILE \
+                 | rgb-paint cyberpastel|dazzle --write | theme FILE [--slot 0-4] \
                  | theme-set FILE [--brightness 1-4] | theme-restore SAVED_FILE \
                  | debounce-set 0-10 | debounce-restore FILE \
                  | switch-set I mechanical|magnetic | switch-restore FILE \

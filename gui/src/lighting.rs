@@ -4,7 +4,7 @@ use crate::{
     App, CYAN, EDGE, ERROR, LILAC, MUTED, Message, ORCHID, PANEL, PURPLE, SUCCESS, TEXT,
     card, face, heading, hint, plain, primary,
 };
-use gk68::rgb::{Lights, MODES, Mode, parse_color};
+use gk68::rgb::{Lights, MODES, Mode, Paint, parse_color};
 use gk68::theme::{Rgb, Theme};
 use iced::widget::{button, column, row, space, text, text_input};
 use iced::{Center, Color, Element};
@@ -128,6 +128,25 @@ pub fn themes(dir: Option<&Path>) -> Vec<Result<Theme, String>> {
         theme.map_err(|e| format!("{}: {e}", path.display()))
     }));
     out
+}
+
+/// Asks before writing, because this cannot be fully undone.
+pub fn paint_card(asked: Option<Paint>) -> Element<'static, Message> {
+    let out = column![heading("All effects")];
+    let Some(paint) = asked else {
+        return card(
+            out.push(hint("Set the saved color of all 17 color effects, for Fn+[ and Fn+]."))
+                .push(plain("Paint in CyberPastel", Some(Message::AskPaint(Paint::CyberPastel))))
+                .push(plain("Back to rainbow", Some(Message::AskPaint(Paint::Dazzle)))),
+        );
+    };
+    let warning = "This replaces the saved color of all 17, and any variants you picked. \
+                   Undo brings back only the effect showing now. The board flashes through \
+                   them for a few seconds.";
+    card(out.push(text(warning).size(13).color(ORCHID)).push(
+        row![primary("Replace all 17", Message::Paint(paint)), plain("Cancel", Some(Message::CancelPaint))]
+            .spacing(8),
+    ))
 }
 
 pub fn screen([r, g, b]: Rgb) -> Color {

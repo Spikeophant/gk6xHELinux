@@ -1,9 +1,9 @@
 //! Runs one write on its own thread and talks to the window by channel.
 //! The library does the checking, saving and undoing.
-use gk68::live::{Port, read_lights, rgb_restore, rgb_set};
+use gk68::live::{Port, paint_effects, read_lights, rgb_restore, rgb_set};
 use gk68::live_keymap::{fn_restore, fn_set, key_restore, key_set};
 use gk68::live_theme::{theme_restore, theme_set};
-use gk68::rgb::{self, Lights};
+use gk68::rgb::{self, Lights, Paint};
 use gk68::theme::{Picture, show_args};
 use gk68::{Device, Result, backup_path, discover, save};
 use iced::futures::Stream;
@@ -23,6 +23,8 @@ pub enum Kind {
     Keys,
     Fn,
     Lights,
+    /// Every effect. A backup covers only the one that was showing.
+    Paint,
     Theme,
 }
 
@@ -40,6 +42,7 @@ pub enum Order {
     Fn(u8, Vec<(usize, u32)>),
     /// The same flags as rgb-set.
     Lights(Vec<String>),
+    Paint(Paint),
     /// A theme for slot 4 and the brightness to show it at.
     Theme(Box<Picture>, u8),
     Restore(Backup),
@@ -51,6 +54,7 @@ impl Order {
             Order::Keys(_) => Kind::Keys,
             Order::Fn(..) => Kind::Fn,
             Order::Lights(_) => Kind::Lights,
+            Order::Paint(_) => Kind::Paint,
             Order::Theme(..) => Kind::Theme,
             Order::Restore(backup) => backup.kind,
         }
@@ -112,7 +116,7 @@ pub fn run<P: Port>(
     let result = open().and_then(|mut dev| {
         let result = carry_out(&mut dev, order, path, events, answers, pause, tick, &mut out);
         // Also after a failure, so the window shows what is really there.
-        if matches!(kind, Kind::Lights | Kind::Theme)
+        if !matches!(kind, Kind::Keys | Kind::Fn)
             && let Ok(lights) = read_lights(&mut dev)
         {
             let _ = events.unbounded_send(Event::Lights(lights));
@@ -149,6 +153,7 @@ fn carry_out(
         }
         Order::Fn(os, changes) => fn_set(dev, os, &changes, |v| keep("keymap", v), pause, out),
         Order::Lights(args) => rgb_set(dev, &rgb::parse(&args)?, |v| keep("rgb", v), pause, out),
+        Order::Paint(paint) => paint_effects(dev, paint, |v| keep("rgb", v), pause, out),
         Order::Theme(picture, level) => {
             let show = rgb::parse(&show_args(Some(&level.to_string())))?;
             theme_set(dev, &picture, &show, |v| keep("theme", v), pause, out)
@@ -158,7 +163,7 @@ fn carry_out(
             match kind {
                 Kind::Keys => key_restore(dev, &file, pause, out),
                 Kind::Fn => fn_restore(dev, &file, pause, out),
-                Kind::Lights => rgb_restore(dev, &file, pause, out),
+                Kind::Lights | Kind::Paint => rgb_restore(dev, &file, pause, out),
                 Kind::Theme => theme_restore(dev, &file, pause, out),
             }
         }

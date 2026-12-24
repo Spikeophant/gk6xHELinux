@@ -5,7 +5,7 @@ use crate::decode::lights;
 use crate::keymap::{FnFrame, KeyFrame};
 use crate::live_debounce::DebounceFrame;
 use crate::live_switch::SwitchFrame;
-use crate::rgb::{Changes, Frame, Lights, Mode, apply, current};
+use crate::rgb::{Changes, Frame, Lights, Mode, Paint, apply, current};
 use crate::theme::PictureFrame;
 use crate::snapshot::{Header, parse_page};
 use crate::{Page, Result, hex, identity, packet};
@@ -119,6 +119,45 @@ pub fn rgb_set(
     write_checked(dev, &frame, &expected, &pause)
         .map_err(|e| Error::other(format!("Write not verified: {e}")))?;
     let _ = writeln!(out, "Verified   {}", lights(&expected, false));
+    Ok(())
+}
+
+/// Store a color in every effect that takes one, checking each write.
+/// The keyboard only shows the memory of the current effect, so the backup
+/// covers that one alone. What the other effects held is lost.
+pub fn paint_effects(
+    dev: &mut impl Port,
+    paint: Paint,
+    save: impl FnOnce(&Value) -> Result<()>,
+    pause: impl Fn(Duration),
+    out: &mut impl Write,
+) -> Result<()> {
+    let (id, original) = preflight(dev)?;
+    let (now, mode) = fields(&original)?;
+    let steps = paint.steps(now, mode)?;
+    let restore = Frame::new(now)?;
+    // Every frame must be valid before the first one is sent.
+    let frames: Result<Vec<_>> = steps.iter().map(|&(v, _)| Frame::new(v)).collect();
+    save(&record("rgb_original", &id, &original, &restore))?;
+    for (n, (frame, (v, effect))) in frames?.iter().zip(&steps).enumerate() {
+        let mut expected = original;
+        expected[1..8].copy_from_slice(v);
+        if let Err(e) = write_checked(dev, frame, &expected, &pause) {
+            let back = match write_checked(dev, &restore, &original, &pause) {
+                Ok(()) => "The effect you started with is back".into(),
+                Err(e) => format!("The effect you started with is NOT back: {e}"),
+            };
+            return Err(Error::other(format!(
+                "Stopped at {}, {n} of {} writes done: {e}. {back}",
+                effect.name,
+                steps.len()
+            )));
+        }
+        if effect.color {
+            let _ = writeln!(out, "Stored     {}", effect.name);
+        }
+    }
+    let _ = writeln!(out, "Verified   each write, and back on {}", mode.name);
     Ok(())
 }
 
@@ -338,6 +377,58 @@ mod tests {
         let mut out = vec![];
         let result = rgb_test(dev, |_| Ok(()), |_| (), &mut out);
         (result, String::from_utf8(out).unwrap())
+    }
+
+    fn paint(dev: &mut Sim) -> (Result<()>, Option<Value>) {
+        let mut saved = None;
+        let keep = |v: &Value| {
+            saved = Some(v.clone());
+            Ok(())
+        };
+        (paint_effects(dev, Paint::CyberPastel, keep, |_| (), &mut vec![]), saved)
+    }
+
+    #[test]
+    fn paint_writes_each_effect_once_and_undo_covers_the_first() {
+        let mut dev = sim(NOW);
+        let (result, saved) = paint(&mut dev);
+        result.unwrap();
+        assert_eq!((dev.writes.len(), dev.rgb), (17, [6, 2, 4, 7, 0xff, 0x53, 0xf3]));
+        rgb_restore(&mut dev, &saved.unwrap(), |_| (), &mut vec![]).unwrap();
+        assert_eq!(dev.rgb, NOW);
+        // From a picture, one more write brings the picture back.
+        let picture = [13, 2, 4, 0x40, 0, 200, 200];
+        let mut dev = sim(picture);
+        paint(&mut dev).0.unwrap();
+        assert_eq!((dev.writes.len(), dev.rgb), (18, picture));
+    }
+
+    #[test]
+    fn paint_stops_at_the_first_problem_and_refuses_early() {
+        for fault in [Fault::Ignored, Fault::ErrorApplied, Fault::ReadBack, Fault::Corrupt] {
+            let mut dev = sim(NOW);
+            dev.faults = vec![(5, fault)];
+            let error = paint(&mut dev).0.unwrap_err().to_string();
+            assert!(error.contains("4 of 17") && error.contains("with is back"), "{error}");
+            assert_eq!((dev.writes.len(), dev.rgb), (6, NOW));
+        }
+        let mut dev = sim(NOW);
+        dev.faults = vec![(5, Fault::Ignored), (6, Fault::Ignored)];
+        assert!(paint(&mut dev).0.unwrap_err().to_string().contains("NOT back"));
+        for mut dev in [
+            sim([0, 4, 0, 7, 0, 0, 0]),
+            sim([6, 2, 0, 8, 1, 1, 1]),
+            Sim { model: [0x98, 11], ..sim(NOW) },
+            Sim { drift_after: Some(1), ..sim(NOW) },
+            Sim { echo: true, ..sim(NOW) },
+        ] {
+            let (result, saved) = paint(&mut dev);
+            assert!(result.is_err() && saved.is_none() && dev.writes.is_empty());
+        }
+        let mut dev = sim(NOW);
+        let full = |_: &Value| Err(Error::other("disk full"));
+        assert!(paint_effects(&mut dev, Paint::Dazzle, full, |_| (), &mut vec![]).is_err());
+        assert!(dev.writes.is_empty());
     }
 
     #[test]

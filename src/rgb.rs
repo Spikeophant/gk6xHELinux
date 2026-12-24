@@ -277,6 +277,58 @@ pub fn apply(now: [u8; 7], was: &'static Mode, c: &Changes) -> Result<[u8; 7]> {
     Ok([mode.id, speed, bright, option << 4 | kind, r, g, b])
 }
 
+/// What to store in every effect that takes a color.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Paint {
+    CyberPastel,
+    /// The firmware's own multicolor cycle, as from the factory.
+    Dazzle,
+}
+
+/// Purple, lilac, cyan, blue, orchid, in turn over the effects.
+const PALETTE: [[u8; 3]; 5] = [
+    [0x78, 0x50, 0xdc],
+    [0xc8, 0xa5, 0xff],
+    [0x64, 0xe1, 0xd2],
+    [0x78, 0xaa, 0xff],
+    [0xf0, 0x91, 0xeb],
+];
+
+impl Paint {
+    pub fn parse(name: &str) -> Result<Self> {
+        match name {
+            "cyberpastel" => Ok(Self::CyberPastel),
+            "dazzle" => Ok(Self::Dazzle),
+            _ => Err(invalid("Paint with cyberpastel or dazzle")),
+        }
+    }
+
+    /// Settings to write in order. The last one is the effect showing now, so
+    /// the board ends where it started. Speed and brightness stay as they are.
+    pub fn steps(self, now: [u8; 7], was: &'static Mode) -> Result<Vec<([u8; 7], &'static Mode)>> {
+        if was.id == 0 || now[2] == 0 {
+            return Err(invalid("Turn the lighting on first. Nothing was written"));
+        }
+        let effects = MODES.iter().filter(|m| m.color).enumerate();
+        let mut steps = vec![];
+        for (n, mode) in effects {
+            let changes = Changes {
+                mode: Some(mode),
+                color: (self == Self::CyberPastel).then(|| for_leds(PALETTE[n % PALETTE.len()])),
+                dazzle: self == Self::Dazzle,
+                ..Changes::default()
+            };
+            steps.push((apply(now, was, &changes)?, mode));
+        }
+        // Stable, so the others keep their order.
+        steps.sort_by_key(|(_, mode)| mode.id == was.id);
+        if !was.color {
+            steps.push((now, was));
+        }
+        Ok(steps)
+    }
+}
+
 /// A range-checked 07 request. The private field makes `new` the only way to
 /// build one, so the device write path cannot be handed arbitrary bytes.
 pub struct Frame([u8; 64]);
@@ -346,6 +398,39 @@ mod tests {
         reply[1..8].copy_from_slice(&now);
         let (now, mode) = current(&reply, false)?;
         apply(now, mode, &parse(&args)?)
+    }
+
+    #[test]
+    fn paint_covers_each_color_effect_once_and_ends_where_it_started() {
+        let by_id = |id: u8| MODES.iter().find(|m| m.id == id).unwrap();
+        for id in (1..20).filter(|&id| MODES.iter().any(|m| m.id == id)) {
+            let start = [id, 1, 3, 7, 9, 9, 9];
+            let steps = Paint::CyberPastel.steps(start, by_id(id)).unwrap();
+            let mut ids: Vec<_> = steps.iter().map(|(v, _)| v[0]).collect();
+            assert_eq!(ids.last(), Some(&id));
+            if !by_id(id).color {
+                assert_eq!(steps.last().unwrap().0, start, "picture and neon come back as they were");
+                ids.pop();
+            }
+            ids.sort();
+            let wanted: Vec<_> = MODES.iter().filter(|m| m.color).map(|m| m.id).collect();
+            assert_eq!((ids.len(), ids), (17, wanted));
+            for (v, mode) in steps.iter().filter(|(_, m)| m.color) {
+                assert_eq!((v[0], v[1], v[2], v[3] & 15), (mode.id, 1, 3, CUSTOM));
+                Frame::new(*v).unwrap();
+            }
+        }
+        // Raindrop is orchid, as the owner has it.
+        let steps = Paint::CyberPastel.steps(NOW, by_id(6)).unwrap();
+        assert_eq!(steps.last().unwrap().0, [6, 2, 4, 7, 0xff, 0x53, 0xf3]);
+        let steps = Paint::Dazzle.steps(NOW, by_id(6)).unwrap();
+        assert!(steps.iter().all(|(v, _)| v[3] & 15 == DAZZLE));
+        // The effect on display keeps its variant.
+        let steps = Paint::Dazzle.steps([4, 2, 4, 0x27, 1, 2, 3], by_id(4)).unwrap();
+        assert_eq!(steps.last().unwrap().0[3], 0x28);
+        assert!(Paint::Dazzle.steps([0, 4, 0, 7, 0, 0, 0], by_id(0)).is_err());
+        assert!(Paint::Dazzle.steps([6, 2, 0, 7, 0, 0, 0], by_id(6)).is_err());
+        assert!(Paint::parse("CyberPastel ").is_err());
     }
 
     #[test]

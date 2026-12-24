@@ -8,7 +8,7 @@ use gk68::decode::{binding, position};
 use gk68::keymap::{FN_MAC, FN_WIN, actions, command, fn_actions, fn_command, is_target, phrase};
 use gk68::layout::{BASE, MAC, WIN};
 use gk68::live::read_lights;
-use gk68::rgb::Lights;
+use gk68::rgb::{Lights, Paint};
 use gk68::theme::Theme as KeyTheme;
 use gk68::live_keymap::{Keys, STUCK, read_keys};
 use gk68::live_switch::same_typed;
@@ -110,6 +110,8 @@ struct App {
     /// Backups from before each change made here, newest last.
     undo: Vec<Backup>,
     draft: Draft,
+    /// Waiting for a second click before painting every effect.
+    asked_paint: Option<Paint>,
     themes: Vec<Result<KeyTheme, String>>,
     status: Status,
     view: View,
@@ -136,6 +138,9 @@ enum Message {
     ResetDraft,
     ApplyLights,
     ApplyTheme,
+    AskPaint(Paint),
+    Paint(Paint),
+    CancelPaint,
     Undo,
     Writer(Event),
     /// The writer's channel ended. Only news if it never said Done.
@@ -162,6 +167,7 @@ impl App {
             outcome: None,
             undo: vec![],
             draft: Draft::default(),
+            asked_paint: None,
             themes: lighting::themes(None),
             status,
             view: View::Main,
@@ -218,6 +224,7 @@ impl App {
             Kind::Keys => "Done. The new keys are on the keyboard and verified.",
             Kind::Fn => "Done. The new Fn combos are on the keyboard and verified.",
             Kind::Lights => "Done. The new lighting is on the keyboard and verified.",
+            Kind::Paint => "Done. All 17 effects were written. Try Fn+[ and Fn+]. Undo brings back only the effect showing.",
             Kind::Theme => "Done. The theme is on the keyboard and verified.",
         }));
         if job.restoring && !failed {
@@ -230,7 +237,7 @@ impl App {
         if job.closing && !(failed && (left_changed || job.restoring || stuck)) {
             return iced::exit();
         }
-        if !failed && matches!(job.kind, Kind::Lights | Kind::Theme) {
+        if !failed && !matches!(job.kind, Kind::Keys | Kind::Fn) {
             self.draft = Draft::default();
         }
         // The keys did not change, so the lighting alone is enough and quick.
@@ -264,6 +271,8 @@ impl App {
         if self.job.is_some() && !about_write {
             return Task::none();
         }
+        // Anything else in between takes the question back.
+        let asked = self.asked_paint.take();
         if !matches!(message, Message::Copy) {
             self.copied = false;
         }
@@ -325,6 +334,13 @@ impl App {
             Message::Pick(pick) => {
                 if let Status::Ready(Board { lights: Ok(now), .. }) = &self.status {
                     self.draft.pick(pick, now);
+                }
+            }
+            Message::AskPaint(paint) => self.asked_paint = Some(paint),
+            Message::CancelPaint => {}
+            Message::Paint(paint) => {
+                if asked == Some(paint) && self.lights().is_some() {
+                    return self.write(Order::Paint(paint));
                 }
             }
             Message::ResetDraft => self.draft = Draft::default(),
@@ -483,7 +499,7 @@ impl App {
         if let Some(Backup { kind, path }) = self.undo.last() {
             let what = match kind {
                 Kind::Keys | Kind::Fn => "keys",
-                Kind::Lights => "lighting",
+                Kind::Lights | Kind::Paint => "lighting",
                 Kind::Theme => "lighting and pictures",
             };
             out = out.push(
@@ -535,7 +551,10 @@ impl App {
                 Ok(now) => (lighting::effect(self, now), Some(now)),
                 Err(e) => (note(format!("The lighting cannot be changed here: {e}"), ERROR), None),
             };
-            let themes = container(lighting::theme_list(self, now)).width(330);
+            let themes = column![lighting::theme_list(self, now)]
+                .push(now.map(|_| lighting::paint_card(self.asked_paint)))
+                .spacing(16)
+                .width(330);
             page.push(row![effect, themes].spacing(16))
         } else {
             page.push(self.legend())
@@ -690,6 +709,7 @@ fn writing(job: &Job) -> Element<'_, Message> {
         _ if job.restoring => "Putting the old settings back",
         Kind::Keys | Kind::Fn => "Applying your changes",
         Kind::Lights => "Changing the lighting",
+        Kind::Paint => "Painting all effects",
         Kind::Theme => "Storing the theme",
     };
     let mut out = column![heading(title)];
@@ -1296,6 +1316,37 @@ mod tests {
     }
 
     #[test]
+    fn painting_all_effects_asks_first() {
+        let mut app = ready();
+        let _ = app.update(Message::Show(View::Lighting));
+        // Not without the question, and not after doing something else.
+        let _ = app.update(Message::Paint(Paint::CyberPastel));
+        assert!(app.job.is_none());
+        click(&mut app, "Paint in CyberPastel");
+        assert!(app.job.is_none());
+        click(&mut app, "Cancel");
+        let _ = app.update(Message::Paint(Paint::CyberPastel));
+        assert!(app.job.is_none());
+        click(&mut app, "Paint in CyberPastel");
+        let _ = app.update(Message::Paint(Paint::Dazzle));
+        assert!(app.job.is_none(), "the other choice was never asked about");
+
+        click(&mut app, "Paint in CyberPastel");
+        click(&mut app, "Replace all 17");
+        assert_eq!(app.job.as_ref().unwrap().kind, Kind::Paint);
+        let dev = fake();
+        drive(&mut app, &dev, Order::Paint(Paint::CyberPastel), |_| panic!("no phrase"));
+        assert_eq!(dev.writes(), 17);
+        let orchid = [6, 2, 4, 7, 0xff, 0x53, 0xf3];
+        assert_eq!((*dev.rgb.lock().unwrap(), app.lights().unwrap().values), (orchid, orchid));
+        let backup = app.undo[0].clone();
+        click(&mut app, "Undo last change");
+        drive(&mut app, &dev, Order::Restore(backup.clone()), |_| panic!());
+        assert_eq!(*dev.rgb.lock().unwrap(), RAIN);
+        std::fs::remove_file(backup.path).unwrap();
+    }
+
+    #[test]
     fn a_failed_lighting_write_shows_the_truth_and_keeps_its_backup() {
         let dev = Fake { accept: 0, ..fake() };
         let mut app = ready();
@@ -1388,6 +1439,36 @@ mod tests {
         }
     }
 
+    /// Times building, laying out and drawing each tab. Run with --ignored --nocapture.
+    #[test]
+    #[ignore]
+    fn speed() {
+        let mut app = ready();
+        let median = |mut times: Vec<f64>| {
+            times.sort_by(f64::total_cmp);
+            times[times.len() / 2]
+        };
+        for view in [View::Main, View::FnWin, View::Lighting] {
+            let _ = app.update(Message::Show(view));
+            let time = |f: &dyn Fn()| {
+                let start = std::time::Instant::now();
+                f();
+                start.elapsed().as_secs_f64() * 1000.0
+            };
+            let build = median((0..15).map(|_| time(&|| drop(app.view()))).collect());
+            let layout = median((0..15).map(|_| time(&|| drop(ui(&app)))).collect());
+            let draw = (0..5).map(|_| {
+                let mut ui = ui(&app);
+                let _ = ui.snapshot(&cyberpastel()).unwrap();
+                let start = std::time::Instant::now();
+                let _ = ui.snapshot(&cyberpastel()).unwrap();
+                start.elapsed().as_secs_f64() * 1000.0
+            });
+            let draw = median(draw.collect());
+            println!("{view:?}: build {build:.2} ms, with layout {layout:.2} ms, full draw {draw:.1} ms");
+        }
+    }
+
     /// Writes pictures for a person to look at. Run with --ignored.
     #[test]
     #[ignore]
@@ -1428,5 +1509,7 @@ mod tests {
         draw(&app, "lighting");
         pick(&mut app, Pick::Theme(0));
         draw(&app, "theme");
+        let _ = app.update(Message::AskPaint(Paint::CyberPastel));
+        draw(&app, "paint");
     }
 }

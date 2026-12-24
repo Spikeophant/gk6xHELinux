@@ -95,6 +95,9 @@ difference.
 cargo run -p gk68-gui
 ```
 
+The first build takes a couple of minutes, because the drawing code is always
+optimized. Without that the window is very slow.
+
 Shows the keys and Fn combos the board holds, and lets you remap keys by
 clicking. Close other configurators first.
 
@@ -116,6 +119,12 @@ theme files go in `~/.config/gk68/themes`, in the format of
 
 The keyboard remembers a color for each effect. Undo brings back the effect that
 was showing, but not the color another effect had before you changed it.
+
+Under All effects, Paint in CyberPastel gives every effect that takes a color
+one of five palette colors, and Back to rainbow sets them all to dazzle. It
+keeps the speed and brightness, resets variants except on the effect showing,
+and ends on that effect. It cannot be fully undone, so it asks first.
+`rgb-paint cyberpastel --write` does the same from a terminal.
 
 ## Reprogram keys
 

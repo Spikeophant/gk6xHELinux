@@ -10,3 +10,14 @@ serde_json = "1"
 [workspace]
 members = ["gui"]
 default-members = ["."]
+
+# The window is drawn on the CPU. Unoptimized, one frame takes about half a
+# second. This applies to dependencies in ordinary builds too, so plain
+# cargo run is smooth. They compile once, so rebuilds stay quick.
+[profile.dev.package."*"]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+[profile.dev.package.gk68-gui]
+opt-level = 2
