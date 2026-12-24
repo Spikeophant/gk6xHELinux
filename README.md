@@ -130,7 +130,7 @@ retired; use `switch-all`.
   Existing macro data is not overwritten by the test.
 - Recovery is incomplete for some settings. The CLI flags provisional reads;
   never treat a successful read as proof that the board supports restoration.
-- Agents run live reads only. The owner runs live writes.
+
 
 Detailed wire formats, validation behavior, test evidence, and open questions
 are in [PROTOCOL.md](PROTOCOL.md).
