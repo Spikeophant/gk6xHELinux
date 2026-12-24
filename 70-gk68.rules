@@ -1,0 +1,1 @@
+SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="3151", ENV{ID_MODEL_ID}=="5030", ENV{ID_MODEL}=="Skyloong_Gaming_Keyboard", ENV{ID_USB_INTERFACE_NUM}=="02", TAG+="uaccess"
