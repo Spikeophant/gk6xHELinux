@@ -92,6 +92,36 @@ pub fn parse_kind(kind: &str) -> Result<u8> {
     }
 }
 
+/// What all 67 keys are stored as.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Switches {
+    Mechanical,
+    Magnetic,
+    Mixed,
+}
+
+impl Switches {
+    fn of(types: &[u8]) -> Self {
+        let all = |kind| table(kind).is_ok_and(|wanted| types == wanted);
+        match () {
+            () if all(MECHANICAL) => Self::Mechanical,
+            () if all(MAGNETIC) => Self::Magnetic,
+            () => Self::Mixed,
+        }
+    }
+
+    fn kind(self) -> Result<u8> {
+        match self {
+            Self::Mechanical => Ok(MECHANICAL),
+            Self::Magnetic => Ok(MAGNETIC),
+            Self::Mixed => Err(Error::other("Only one type for all keys can be set")),
+        }
+    }
+}
+
+/// In an error, the types on the keyboard are not known.
+pub const RESET_FAILED: &str = "RESET NOT VERIFIED";
+
 pub const PHRASE: &str = "quick brown fox";
 
 /// Compares with the phrase, ignoring repeats because keys may still bounce.
@@ -131,19 +161,33 @@ fn describe(kind: u8) -> &'static str {
 /// One entry per group, with the drifting byte cleared.
 type Settings = Vec<Vec<u8>>;
 
+fn read_group(dev: &mut impl Port, (_, param, pages): (&str, u8, u8)) -> Result<Vec<u8>> {
+    let mut data = vec![];
+    for page in 0..pages {
+        let header: Header = [0xe5, param, 1, page, 0];
+        let reply = dev.query(header)?;
+        if reply[..5] == header {
+            return Err(Error::other("Settings read returned its own request"));
+        }
+        data.extend_from_slice(&reply);
+    }
+    Ok(data)
+}
+
+/// Read only, and only the switch types, so it is quick.
+pub fn read_switches(dev: &mut impl Port) -> Result<Switches> {
+    identity(dev.query([0x8f, 0, 0, 0, 0])?)?;
+    let types = read_group(dev, GROUPS[SWITCHES])?;
+    if read_group(dev, GROUPS[SWITCHES])? != types {
+        return Err(Error::other("Switch type reads disagree"));
+    }
+    Ok(Switches::of(&types))
+}
+
 fn read_settings(dev: &mut impl Port) -> Result<Settings> {
     let mut all = vec![];
-    for (_, param, pages) in GROUPS {
-        let mut data = vec![];
-        for page in 0..pages {
-            let header: Header = [0xe5, param, 1, page, 0];
-            let reply = dev.query(header)?;
-            if reply[..5] == header {
-                return Err(Error::other("Settings read returned its own request"));
-            }
-            data.extend_from_slice(&reply);
-        }
-        all.push(data);
+    for group in GROUPS {
+        all.push(read_group(dev, group)?);
     }
     all[TOP_DEADZONE][DRIFTS] = 0;
     Ok(all)
@@ -210,6 +254,27 @@ fn revert(
         }
     }
     format!("UNDO NOT VERIFIED ({last}). Use switch-restore with the saved file")
+}
+
+/// Every saved group, unchecked until compared with `record`.
+fn saved_settings(file: &Value) -> Result<Settings> {
+    let mut saved = vec![];
+    for (name, _, pages) in GROUPS {
+        let mut data = vec![];
+        for page in 0..usize::from(pages) {
+            let page: Page = parse_page(&file["settings"][name][page])?;
+            data.extend_from_slice(&page);
+        }
+        saved.push(data);
+    }
+    Ok(saved)
+}
+
+fn record_all(id: &Value, settings: &Settings) -> Value {
+    let mut out = record(id, settings);
+    out["kind"] = json!("switch_all_original");
+    out["key"] = json!("all");
+    out
 }
 
 fn record(id: &Value, settings: &Settings) -> Value {
@@ -305,13 +370,10 @@ pub fn switch_all(
         let _ = writeln!(out, "All keys are already {}. Nothing was written.", describe(kind));
         return Ok(());
     }
-    let mut saved = record(&id, &before);
-    saved["kind"] = json!("switch_all_original");
-    saved["key"] = json!("all");
-    save(&saved)?;
+    save(&record_all(&id, &before))?;
     if kind == MAGNETIC {
         reset_table(dev, &before, &pause)
-            .map_err(|e| Error::other(format!("RESET NOT VERIFIED: {e}")))?;
+            .map_err(|e| Error::other(format!("{RESET_FAILED}: {e}")))?;
         let _ = writeln!(out, "All slots  {}, no other switch setting changed", describe(kind));
         return Ok(());
     }
@@ -332,6 +394,46 @@ pub fn switch_all(
     }))
 }
 
+/// The same as switch_all, for callers with a checked choice.
+pub fn switches_set(
+    dev: &mut impl Port,
+    to: Switches,
+    save: impl FnOnce(&Value) -> Result<()>,
+    confirm: impl FnOnce() -> Result<bool>,
+    pause: impl Fn(Duration),
+    out: &mut impl Write,
+) -> Result<()> {
+    switch_all(dev, to.kind()?, save, confirm, pause, out)
+}
+
+/// Puts back the one type all keys had. Only the types are written, so every
+/// other switch setting must stay as it is now. Mechanical asks again.
+pub fn switches_restore(
+    dev: &mut impl Port,
+    file: &Value,
+    confirm: impl FnOnce() -> Result<bool>,
+    pause: impl Fn(Duration),
+    out: &mut impl Write,
+) -> Result<()> {
+    let id = identity(dev.query([0x8f, 0, 0, 0, 0])?)?;
+    let bad = |why: &str| Error::other(format!("Not a usable switch backup: {why}"));
+    if file["kind"] != "switch_all_original" {
+        return Err(bad("not saved by switch-all"));
+    }
+    if file["identity"] != id {
+        return Err(bad("saved from a different model or firmware"));
+    }
+    let saved = saved_settings(file)?;
+    if *file != record_all(&id, &saved) {
+        return Err(bad("unexpected contents"));
+    }
+    let to = Switches::of(&saved[SWITCHES]);
+    if to == Switches::Mixed {
+        return Err(bad("the keys had different types, which cannot be written back"));
+    }
+    switches_set(dev, to, |_| Ok(()), confirm, pause, out)
+}
+
 pub fn switch_restore(
     dev: &mut impl Port,
     file: &Value,
@@ -346,15 +448,7 @@ pub fn switch_restore(
     if file["identity"] != id {
         return Err(bad("saved from a different model or firmware"));
     }
-    let mut saved: Settings = vec![];
-    for (name, _, pages) in GROUPS {
-        let mut data = vec![];
-        for page in 0..usize::from(pages) {
-            let page: Page = parse_page(&file["settings"][name][page])?;
-            data.extend_from_slice(&page);
-        }
-        saved.push(data);
-    }
+    let saved = saved_settings(file)?;
     let old = saved[SWITCHES][SLOT];
     if *file != record(&id, &saved) || SwitchFrame::new(old).is_err() {
         return Err(bad("unexpected contents"));
@@ -647,6 +741,52 @@ mod tests {
             let error = all(&mut side, kind, Ok(true)).0.unwrap_err().to_string();
             assert!(error.contains("NOT VERIFIED") && error.contains("actuation"));
         }
+    }
+
+    #[test]
+    fn all_keys_restore_puts_the_one_type_back() {
+        let restore = |dev: &mut Sim, file: &Value, answer| {
+            switches_restore(dev, file, || answer, |_| (), &mut vec![])
+        };
+        let change = |dev: &mut Sim, to| {
+            let mut file = Value::Null;
+            let keep = |v: &Value| {
+                file = v.clone();
+                Ok(())
+            };
+            switches_set(dev, to, keep, || Ok(true), |_| (), &mut vec![]).unwrap();
+            file
+        };
+        let mut dev = sim();
+        assert_eq!(read_switches(&mut dev).unwrap(), Switches::Magnetic);
+        let was_magnetic = change(&mut dev, Switches::Mechanical);
+        assert_eq!(read_switches(&mut dev).unwrap(), Switches::Mechanical);
+        let was_mechanical = change(&mut dev, Switches::Magnetic);
+        restore(&mut dev, &was_mechanical, Ok(true)).unwrap();
+        assert_eq!(dev.data[SWITCHES], table(7).unwrap());
+        // Going back to magnetic asks for nothing.
+        restore(&mut dev, &was_magnetic, Ok(false)).unwrap();
+        assert_eq!(dev.data[SWITCHES], [0; 128]);
+        assert!(restore(&mut dev, &was_mechanical, Ok(false)).is_err());
+        assert_eq!(dev.data[SWITCHES], [0; 128]);
+
+        // A mixed board can be read and changed, but not put back.
+        let mut dev = damaged();
+        assert_eq!(read_switches(&mut dev).unwrap(), Switches::Mixed);
+        let mixed = change(&mut dev, Switches::Magnetic);
+        let mut files = vec![mixed];
+        for (key, value) in [("kind", json!("switch_original")), ("identity", json!(null)), ("extra", json!(1))] {
+            let mut file = was_mechanical.clone();
+            file[key] = value;
+            files.push(file);
+        }
+        dev.pages.clear();
+        for file in files {
+            assert!(restore(&mut dev, &file, Ok(true)).is_err());
+        }
+        assert!(switches_set(&mut dev, Switches::Mixed, |_| Ok(()), || Ok(true), |_| (), &mut vec![]).is_err());
+        assert!(dev.pages.is_empty());
+        assert!(read_switches(&mut Sim { wrong_model: true, ..sim() }).is_err());
     }
 
     #[test]

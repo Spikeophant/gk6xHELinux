@@ -2,7 +2,7 @@
 //! Drafts become rgb-set flags, so the library checks them the same way.
 use crate::{
     App, CYAN, EDGE, ERROR, LILAC, MUTED, Message, ORCHID, PANEL, PURPLE, SUCCESS, TEXT,
-    card, face, heading, hint, plain, primary,
+    card, chip_button, face, heading, hint, plain, primary,
 };
 use gk68::rgb::{Lights, MODES, Mode, Paint, parse_color};
 use gk68::theme::{Rgb, Theme};
@@ -154,11 +154,7 @@ pub fn screen([r, g, b]: Rgb) -> Color {
 }
 
 fn chip<'a>(label: impl text::IntoFragment<'a>, on: bool, pick: Pick) -> Element<'a, Message> {
-    button(text(label).size(13).color(if on { TEXT } else { MUTED }))
-        .padding([5, 11])
-        .style(move |_, _| face(if on { PURPLE } else { PANEL }, EDGE, 1.0, TEXT))
-        .on_press(Message::Pick(pick))
-        .into()
+    chip_button(label, on, Message::Pick(pick))
 }
 
 fn setting<'a>(name: &'a str, chips: Vec<Element<'a, Message>>) -> Element<'a, Message> {

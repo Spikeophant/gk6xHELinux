@@ -2,6 +2,7 @@
 //! Every write goes through the library's own set and restore functions.
 mod board;
 mod lighting;
+mod settings;
 mod writer;
 
 use gk68::decode::{binding, position};
@@ -11,12 +12,13 @@ use gk68::live::read_lights;
 use gk68::rgb::{Lights, Paint};
 use gk68::theme::Theme as KeyTheme;
 use gk68::live_keymap::{Keys, STUCK, read_keys};
-use gk68::live_switch::same_typed;
+use gk68::live_switch::{RESET_FAILED, Switches, same_typed};
 use iced::widget::{button, column, combo_box, container, row, scrollable, space, text, text_input};
 use iced::{Background, Border, Center, Color, Element, Fill, Task, Theme, border, clipboard, theme, window};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Sender, channel};
 use lighting::{Draft, Pick};
+use settings::Settings;
 use writer::{Backup, Event, Kind, Order};
 
 // CyberPastel, desktop surfaces.
@@ -42,6 +44,7 @@ enum View {
     FnWin,
     FnMac,
     Lighting,
+    Settings,
 }
 
 impl View {
@@ -50,7 +53,7 @@ impl View {
         match self {
             View::FnWin => Some(FN_WIN),
             View::FnMac => Some(FN_MAC),
-            View::Main | View::Lighting => None,
+            View::Main | View::Lighting | View::Settings => None,
         }
     }
 
@@ -78,6 +81,7 @@ impl std::fmt::Display for Choice {
 struct Board {
     keys: Keys,
     lights: Result<Lights, String>,
+    settings: Settings,
 }
 
 enum Status {
@@ -92,6 +96,7 @@ struct Job {
     restoring: bool,
     /// Lighting read back after the write.
     lights: Option<Lights>,
+    settings: Option<Settings>,
     answer: Sender<bool>,
     lines: Vec<String>,
     saved: Option<String>,
@@ -110,6 +115,8 @@ struct App {
     /// Backups from before each change made here, newest last.
     undo: Vec<Backup>,
     draft: Draft,
+    /// A debounce value picked but not applied.
+    debounce: Option<u8>,
     /// Waiting for a second click before painting every effect.
     asked_paint: Option<Paint>,
     themes: Vec<Result<KeyTheme, String>>,
@@ -141,6 +148,9 @@ enum Message {
     AskPaint(Paint),
     Paint(Paint),
     CancelPaint,
+    PickDebounce(u8),
+    ApplyDebounce,
+    SetSwitches(Switches),
     Undo,
     Writer(Event),
     /// The writer's channel ended. Only news if it never said Done.
@@ -155,7 +165,8 @@ fn read_board() -> Result<Board, String> {
     let read = || {
         let mut dev = gk68::Device::open(&gk68::discover()?)?;
         let keys = read_keys(&mut dev)?;
-        Ok(Board { keys, lights: read_lights(&mut dev).map_err(|e| e.to_string()) })
+        let lights = read_lights(&mut dev).map_err(|e| e.to_string());
+        Ok(Board { keys, lights, settings: settings::read(&mut dev) })
     };
     read().map_err(|e: std::io::Error| e.to_string())
 }
@@ -167,6 +178,7 @@ impl App {
             outcome: None,
             undo: vec![],
             draft: Draft::default(),
+            debounce: None,
             asked_paint: None,
             themes: lighting::themes(None),
             status,
@@ -193,6 +205,7 @@ impl App {
             kind: order.kind(),
             restoring: matches!(order, Order::Restore(_)),
             lights: None,
+            settings: None,
             answer,
             lines: vec![],
             saved: None,
@@ -213,10 +226,10 @@ impl App {
         let Some(job) = self.job.take() else {
             return Task::none();
         };
-        let stuck = result.as_ref().is_err_and(|e| e.contains(STUCK));
+        let stuck = result.as_ref().is_err_and(|e| e.contains(STUCK) || e.contains(RESET_FAILED));
         let failed = result.is_err();
-        // Key and Fn changes undo themselves. No backup means nothing was written.
-        let undone = failed && matches!(job.kind, Kind::Keys | Kind::Fn) && !stuck;
+        // Key, Fn and switch type changes undo themselves. No backup means nothing was written.
+        let undone = failed && matches!(job.kind, Kind::Keys | Kind::Fn | Kind::Switches) && !stuck;
         let left_changed = job.saved.is_some() && !undone;
         self.outcome = Some(result.map(|()| match job.kind {
             _ if job.restoring => "Undone. The earlier settings are back and verified.",
@@ -225,6 +238,8 @@ impl App {
             Kind::Fn => "Done. The new Fn combos are on the keyboard and verified.",
             Kind::Lights => "Done. The new lighting is on the keyboard and verified.",
             Kind::Paint => "Done. All 17 effects were written. Try Fn+[ and Fn+]. Undo brings back only the effect showing.",
+            Kind::Debounce => "Done. The new debounce is on the keyboard and verified.",
+            Kind::Switches => "Done. The new switch type is on the keyboard and verified.",
             Kind::Theme => "Done. The theme is on the keyboard and verified.",
         }));
         if job.restoring && !failed {
@@ -237,12 +252,19 @@ impl App {
         if job.closing && !(failed && (left_changed || job.restoring || stuck)) {
             return iced::exit();
         }
-        if !failed && !matches!(job.kind, Kind::Keys | Kind::Fn) {
+        if !failed && job.kind.lighting() {
             self.draft = Draft::default();
         }
-        // The keys did not change, so the lighting alone is enough and quick.
+        if !failed && job.kind == Kind::Debounce {
+            self.debounce = None;
+        }
+        // The keys did not change, so what did is enough, and quick to read.
         if let (Some(lights), Status::Ready(board)) = (job.lights, &mut self.status) {
             board.lights = Ok(lights);
+            return Task::none();
+        }
+        if let (Some(settings), Status::Ready(board)) = (job.settings, &mut self.status) {
+            board.settings = settings;
             return Task::none();
         }
         self.update(Message::Read)
@@ -303,7 +325,7 @@ impl App {
                     View::Main => &keys.main,
                     View::FnWin => &keys.fn_win,
                     View::FnMac => &keys.fn_mac,
-                    View::Lighting => return Task::none(),
+                    View::Lighting | View::Settings => return Task::none(),
                 };
                 if let Some(i) = self.selected.filter(|&i| is_target(i)) {
                     let plan = &mut self.plans[self.view.plan()];
@@ -343,6 +365,17 @@ impl App {
                     return self.write(Order::Paint(paint));
                 }
             }
+            Message::PickDebounce(n) => self.debounce = Some(n),
+            Message::ApplyDebounce => {
+                if let (Status::Ready(_), Some(value)) = (&self.status, self.debounce) {
+                    return self.write(Order::Debounce(value));
+                }
+            }
+            Message::SetSwitches(to) => {
+                if matches!(self.status, Status::Ready(_)) {
+                    return self.write(Order::Switches(to));
+                }
+            }
             Message::ResetDraft => self.draft = Draft::default(),
             Message::ApplyLights => {
                 if let Some(now) = self.lights()
@@ -374,6 +407,7 @@ impl App {
                     Event::Line(line) => job.lines.push(line),
                     Event::Saved(path) => job.saved = Some(path),
                     Event::Lights(lights) => job.lights = Some(lights),
+                    Event::Settings(settings) => job.settings = Some(settings),
                     Event::Left(left) => job.left = left,
                     Event::Ask(phrase) => {
                         job.ask = Some(phrase);
@@ -501,6 +535,8 @@ impl App {
                 Kind::Keys | Kind::Fn => "keys",
                 Kind::Lights | Kind::Paint => "lighting",
                 Kind::Theme => "lighting and pictures",
+                Kind::Debounce => "debounce",
+                Kind::Switches => "switch types",
             };
             out = out.push(
                 row![
@@ -514,7 +550,7 @@ impl App {
         card(out)
     }
 
-    fn board<'a>(&'a self, Board { keys, lights }: &'a Board) -> Element<'a, Message> {
+    fn board<'a>(&'a self, Board { keys, lights, settings }: &'a Board) -> Element<'a, Message> {
         let tab = |label, view| {
             let on = self.view == view;
             let color = if on { TEXT } else { MUTED };
@@ -528,10 +564,14 @@ impl App {
             tab("Fn (Windows)", View::FnWin),
             tab("Fn (Mac)", View::FnMac),
             tab("Lighting", View::Lighting),
+            tab("Settings", View::Settings),
         ]
         .spacing(8);
+        if self.view == View::Settings {
+            return column![tabs, settings::view(self, settings)].spacing(14).into();
+        }
         let (map, default): (_, &[u32; 128]) = match self.view {
-            View::Main | View::Lighting => (&keys.main, &BASE),
+            View::Main | View::Lighting | View::Settings => (&keys.main, &BASE),
             View::FnWin => (&keys.fn_win, &WIN),
             View::FnMac => (&keys.fn_mac, &MAC),
         };
@@ -711,6 +751,8 @@ fn writing(job: &Job) -> Element<'_, Message> {
         Kind::Lights => "Changing the lighting",
         Kind::Paint => "Painting all effects",
         Kind::Theme => "Storing the theme",
+        Kind::Debounce => "Changing the debounce",
+        Kind::Switches => "Changing the switch type",
     };
     let mut out = column![heading(title)];
     for line in &job.lines {
@@ -722,7 +764,7 @@ fn writing(job: &Job) -> Element<'_, Message> {
     };
     let say = if job.wrong { "That does not match. Try again." } else { "" };
     card(
-        out.push(text("The new keys are live. To keep them, type this on the GK68, then Enter:").size(15))
+        out.push(text("The change is live. To keep it, type this on the GK68, then Enter:").size(15))
             .push(text(phrase).size(24).color(CYAN))
             .push(
                 text_input("Type it here", &job.typed)
@@ -743,6 +785,14 @@ fn writing(job: &Job) -> Element<'_, Message> {
                 .align_y(Center),
             ),
     )
+}
+
+fn chip_button<'a>(label: impl text::IntoFragment<'a>, on: bool, message: Message) -> Element<'a, Message> {
+    button(text(label).size(13).color(if on { TEXT } else { MUTED }))
+        .padding([5, 11])
+        .style(move |_, _| face(if on { PURPLE } else { PANEL }, EDGE, 1.0, TEXT))
+        .on_press(message)
+        .into()
 }
 
 fn primary<'a>(label: &'a str, message: Message) -> Element<'a, Message> {
@@ -848,8 +898,10 @@ mod tests {
 
     fn loaded(main: Vec<u32>) -> Message {
         let keys = Keys { main, fn_win: WIN.to_vec(), fn_mac: MAC.to_vec() };
-        Message::Loaded(Ok(Board { keys, lights: Ok(lights(RAIN)) }))
+        Message::Loaded(Ok(Board { keys, lights: Ok(lights(RAIN)), settings: SETTINGS }))
     }
+
+    const SETTINGS: Settings = Settings { debounce: Ok(10), switches: Ok(Switches::Mechanical) };
 
     /// Synthetic: factory keys, with Caps Lock already sending Esc.
     fn ready() -> App {
@@ -936,7 +988,7 @@ mod tests {
             assert!(matches!(app.status, Status::Reading), "the maps are read again");
             let mut keys = Keys { main: BASE.to_vec(), fn_win: WIN.to_vec(), fn_mac: MAC.to_vec() };
             if os == 0 { keys.fn_win[82] = 0x4b00 } else { keys.fn_mac[82] = 0x4b00 }
-            let _ = app.update(Message::Loaded(Ok(Board { keys, lights: Ok(lights(RAIN)) })));
+            let _ = app.update(Message::Loaded(Ok(Board { keys, lights: Ok(lights(RAIN)), settings: SETTINGS })));
             assert!(app.planned().is_empty());
             let backup = app.undo[0].clone();
             click(&mut app, "Undo last change");
@@ -995,6 +1047,8 @@ mod tests {
         accept: usize,
         rgb: Arc<Mutex<[u8; 7]>>,
         pictures: Arc<Mutex<[[u8; 384]; 5]>>,
+        debounce: Arc<Mutex<u8>>,
+        types: Arc<Mutex<Vec<u8>>>,
     }
 
     fn fake() -> Fake {
@@ -1007,6 +1061,8 @@ mod tests {
             accept: usize::MAX,
             rgb: Arc::new(Mutex::new(RAIN)),
             pictures: Arc::new(Mutex::new([[0; 384]; 5])),
+            debounce: Arc::new(Mutex::new(10)),
+            types: Arc::new(Mutex::new(vec![0; 128])),
         }
     }
 
@@ -1040,6 +1096,19 @@ mod tests {
                 0x87 => {
                     page[0] = 0x87;
                     page[1..8].copy_from_slice(&*self.rgb.lock().unwrap());
+                    return Ok(page);
+                }
+                0x86 => {
+                    page[0] = 0x86;
+                    page[7] = !0x86;
+                    page[1] = *self.debounce.lock().unwrap();
+                    return Ok(page);
+                }
+                0xe5 => {
+                    if h[1] == 0xfc {
+                        let start = usize::from(h[3]) * 64;
+                        page.copy_from_slice(&self.types.lock().unwrap()[start..start + 64]);
+                    }
                     return Ok(page);
                 }
                 0x8c => {
@@ -1088,11 +1157,20 @@ mod tests {
             }
             Ok(())
         }
-        fn write_debounce(&mut self, _: &gk68::live_debounce::DebounceFrame) -> gk68::Result<()> {
-            panic!("not something this window writes")
+        fn write_debounce(&mut self, frame: &gk68::live_debounce::DebounceFrame) -> gk68::Result<()> {
+            if self.accepts() {
+                *self.debounce.lock().unwrap() = frame.bytes()[1];
+            }
+            Ok(())
         }
-        fn write_switch(&mut self, _: &gk68::live_switch::SwitchFrame) -> gk68::Result<()> {
-            panic!("not something this window writes")
+        fn write_switch(&mut self, frame: &gk68::live_switch::SwitchFrame) -> gk68::Result<()> {
+            if self.accepts() {
+                let b = frame.bytes();
+                let start = usize::from(b[3]) * 56;
+                let end = (start + 56).min(128);
+                self.types.lock().unwrap()[start..end].copy_from_slice(&b[8..8 + end - start]);
+            }
+            Ok(())
         }
     }
 
@@ -1316,6 +1394,84 @@ mod tests {
     }
 
     #[test]
+    fn debounce_applies_and_undoes() {
+        let (mut app, dev) = (ready(), fake());
+        click(&mut app, "Settings");
+        assert!(ui(&app).find("The keyboard is set to 10.").is_ok());
+        assert!(ui(&app).find("Apply debounce").is_err());
+        let _ = app.update(Message::ApplyDebounce);
+        assert!(app.job.is_none(), "nothing was picked");
+        click(&mut app, "8");
+        click(&mut app, "Apply debounce");
+        assert_eq!(app.job.as_ref().unwrap().kind, Kind::Debounce);
+        drive(&mut app, &dev, Order::Debounce(8), |_| panic!("no phrase"));
+        assert_eq!((*dev.debounce.lock().unwrap(), dev.writes()), (8, 1));
+        // Shown at once, without reading all the keys again.
+        assert!(ui(&app).find("The keyboard is set to 8.").is_ok());
+        let backup = app.undo[0].clone();
+        click(&mut app, "Undo last change");
+        drive(&mut app, &dev, Order::Restore(backup.clone()), |_| panic!());
+        assert_eq!(*dev.debounce.lock().unwrap(), 10);
+        assert!(app.undo.is_empty() && ui(&app).find("The keyboard is set to 10.").is_ok());
+        std::fs::remove_file(backup.path).unwrap();
+    }
+
+    #[test]
+    fn switch_types_need_the_phrase_and_undo() {
+        let count = |dev: &Fake| dev.types.lock().unwrap().iter().filter(|&&t| t == 7).count();
+        let (mut app, dev) = (ready(), fake());
+        if let Status::Ready(board) = &mut app.status {
+            board.settings.switches = Ok(Switches::Magnetic);
+        }
+        let _ = app.update(Message::Show(View::Settings));
+        let order = Order::Switches(Switches::Mechanical);
+        // Not confirmed: back to magnetic, with nothing left to undo.
+        click(&mut app, "Set all to mechanical");
+        drive(&mut app, &dev, order.clone(), |app| click(app, "Undo now"));
+        assert!(matches!(&app.outcome, Some(Err(e)) if e.contains("back to 0 and verified")));
+        assert_eq!((count(&dev), dev.writes(), app.undo.len()), (0, 6, 0));
+
+        let confirm = |app: &mut App| {
+            let _ = app.update(Message::Typed("quick brown fox".into()));
+            let _ = app.update(Message::Confirm);
+        };
+        click(&mut app, "Set all to mechanical");
+        drive(&mut app, &dev, order, confirm);
+        assert_eq!(count(&dev), 67);
+        assert!(ui(&app).find("All keys are set to mechanical.").is_ok());
+        let backup = app.undo[0].clone();
+        click(&mut app, "Undo last change");
+        drive(&mut app, &dev, Order::Restore(backup.clone()), |_| panic!("magnetic needs no phrase"));
+        assert_eq!(count(&dev), 0);
+        std::fs::remove_file(backup.path).unwrap();
+    }
+
+    #[test]
+    fn a_failed_switch_reset_can_still_be_undone() {
+        // Nothing is accepted, so the types on the board are in doubt.
+        let (mut app, dev) = (ready(), Fake { accept: 0, ..fake() });
+        dev.types.lock().unwrap()[..67].fill(7);
+        let _ = app.update(Message::Show(View::Settings));
+        click(&mut app, "Set all to magnetic");
+        drive(&mut app, &dev, Order::Switches(Switches::Magnetic), |_| panic!());
+        assert!(matches!(&app.outcome, Some(Err(e)) if e.contains(RESET_FAILED)));
+        assert_eq!(app.undo.len(), 1);
+        std::fs::remove_file(&app.undo[0].path).unwrap();
+    }
+
+    #[test]
+    fn odd_settings_are_shown_and_not_offered() {
+        let mut app = ready();
+        if let Status::Ready(board) = &mut app.status {
+            board.settings = Settings { debounce: Err("odd reply".into()), switches: Ok(Switches::Mixed) };
+        }
+        let _ = app.update(Message::Show(View::Settings));
+        assert!(ui(&app).find("This cannot be changed here: odd reply").is_ok());
+        assert!(ui(&app).find("8").is_err());
+        assert!(ui(&app).find("The keys do not all have the same type.").is_ok());
+    }
+
+    #[test]
     fn painting_all_effects_asks_first() {
         let mut app = ready();
         let _ = app.update(Message::Show(View::Lighting));
@@ -1396,7 +1552,7 @@ mod tests {
         assert!(ui(&app).find("Apply theme").is_err());
         // Lighting this tool does not know leaves the keys usable.
         let keys = Keys { main: BASE.to_vec(), fn_win: WIN.to_vec(), fn_mac: MAC.to_vec() };
-        let _ = app.update(Message::Loaded(Ok(Board { keys, lights: Err("mode 22".into()) })));
+        let _ = app.update(Message::Loaded(Ok(Board { keys, lights: Err("mode 22".into()), settings: SETTINGS })));
         for message in [Message::ApplyTheme, Message::ApplyLights] {
             let _ = app.update(message);
             assert!(app.job.is_none());
@@ -1425,8 +1581,9 @@ mod tests {
     #[test]
     #[ignore]
     fn live_read() {
-        let Board { keys, lights } = read_board().unwrap();
-        println!("{lights:?}");
+        let start = std::time::Instant::now();
+        let Board { keys, lights, settings } = read_board().unwrap();
+        println!("{:.1?} {lights:?}\n{settings:?}", start.elapsed());
         for (i, (&now, &factory)) in keys.fn_win.iter().zip(&WIN).enumerate() {
             if now != factory {
                 println!("Fn+{}: {} -> {}", position(i), binding(factory), binding(now));
@@ -1511,5 +1668,8 @@ mod tests {
         draw(&app, "theme");
         let _ = app.update(Message::AskPaint(Paint::CyberPastel));
         draw(&app, "paint");
+        let _ = app.update(Message::Show(View::Settings));
+        let _ = app.update(Message::PickDebounce(8));
+        draw(&app, "settings");
     }
 }

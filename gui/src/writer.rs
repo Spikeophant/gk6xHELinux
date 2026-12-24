@@ -1,11 +1,14 @@
 //! Runs one write on its own thread and talks to the window by channel.
 //! The library does the checking, saving and undoing.
 use gk68::live::{Port, paint_effects, read_lights, rgb_restore, rgb_set};
+use gk68::live_debounce::{debounce_restore, debounce_set};
 use gk68::live_keymap::{fn_restore, fn_set, key_restore, key_set};
+use gk68::live_switch::{PHRASE, Switches, switches_restore, switches_set};
 use gk68::live_theme::{theme_restore, theme_set};
 use gk68::rgb::{self, Lights, Paint};
 use gk68::theme::{Picture, show_args};
 use gk68::{Device, Result, backup_path, discover, save};
+use crate::settings::{self, Settings};
 use iced::futures::Stream;
 use iced::futures::channel::mpsc::{UnboundedSender, unbounded};
 use std::io::{LineWriter, Write};
@@ -26,6 +29,14 @@ pub enum Kind {
     /// Every effect. A backup covers only the one that was showing.
     Paint,
     Theme,
+    Debounce,
+    Switches,
+}
+
+impl Kind {
+    pub fn lighting(self) -> bool {
+        matches!(self, Kind::Lights | Kind::Paint | Kind::Theme)
+    }
 }
 
 /// A backup saved by an earlier order.
@@ -45,6 +56,8 @@ pub enum Order {
     Paint(Paint),
     /// A theme for slot 4 and the brightness to show it at.
     Theme(Box<Picture>, u8),
+    Debounce(u8),
+    Switches(Switches),
     Restore(Backup),
 }
 
@@ -56,6 +69,8 @@ impl Order {
             Order::Lights(_) => Kind::Lights,
             Order::Paint(_) => Kind::Paint,
             Order::Theme(..) => Kind::Theme,
+            Order::Debounce(_) => Kind::Debounce,
+            Order::Switches(_) => Kind::Switches,
             Order::Restore(backup) => backup.kind,
         }
     }
@@ -70,6 +85,8 @@ pub enum Event {
     Left(u64),
     /// The lighting after an order that may have changed it.
     Lights(Lights),
+    /// Debounce and switch types after an order that may have changed them.
+    Settings(Settings),
     Done(std::result::Result<(), String>),
 }
 
@@ -116,10 +133,13 @@ pub fn run<P: Port>(
     let result = open().and_then(|mut dev| {
         let result = carry_out(&mut dev, order, path, events, answers, pause, tick, &mut out);
         // Also after a failure, so the window shows what is really there.
-        if !matches!(kind, Kind::Keys | Kind::Fn)
+        if kind.lighting()
             && let Ok(lights) = read_lights(&mut dev)
         {
             let _ = events.unbounded_send(Event::Lights(lights));
+        }
+        if matches!(kind, Kind::Debounce | Kind::Switches) {
+            let _ = events.unbounded_send(Event::Settings(settings::read(&mut dev)));
         }
         result
     });
@@ -143,12 +163,12 @@ fn carry_out(
         let _ = events.unbounded_send(Event::Saved(path));
         Ok(())
     };
+    let confirm = |phrase| {
+        let _ = events.unbounded_send(Event::Ask(phrase));
+        Ok(wait(events, answers, tick))
+    };
     match order {
         Order::Keys(changes) => {
-            let confirm = |phrase| {
-                let _ = events.unbounded_send(Event::Ask(phrase));
-                Ok(wait(events, answers, tick))
-            };
             key_set(dev, &changes, |v| keep("keymap", v), confirm, pause, out)
         }
         Order::Fn(os, changes) => fn_set(dev, os, &changes, |v| keep("keymap", v), pause, out),
@@ -158,6 +178,10 @@ fn carry_out(
             let show = rgb::parse(&show_args(Some(&level.to_string())))?;
             theme_set(dev, &picture, &show, |v| keep("theme", v), pause, out)
         }
+        Order::Debounce(value) => debounce_set(dev, value, |v| keep("debounce", v), pause, out),
+        Order::Switches(to) => {
+            switches_set(dev, to, |v| keep("switch-all", v), || confirm(PHRASE), pause, out)
+        }
         Order::Restore(Backup { kind, path }) => {
             let file = serde_json::from_slice(&std::fs::read(path)?)?;
             match kind {
@@ -165,6 +189,8 @@ fn carry_out(
                 Kind::Fn => fn_restore(dev, &file, pause, out),
                 Kind::Lights | Kind::Paint => rgb_restore(dev, &file, pause, out),
                 Kind::Theme => theme_restore(dev, &file, pause, out),
+                Kind::Debounce => debounce_restore(dev, &file, pause, out),
+                Kind::Switches => switches_restore(dev, &file, || confirm(PHRASE), pause, out),
             }
         }
     }

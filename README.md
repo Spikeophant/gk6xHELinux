@@ -89,6 +89,8 @@ On the one board tested, `switch-all mechanical` with `debounce-set 10` cut
 double presses from 18 in 1,814 to 1 in 865. Debounce 5 made no clear
 difference.
 
+The window's Settings tab does the same, and `switch-all` too.
+
 ## Window
 
 ```fish

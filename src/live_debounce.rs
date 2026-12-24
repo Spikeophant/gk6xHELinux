@@ -9,7 +9,7 @@ use std::time::Duration;
 
 const READ: Header = [0x86, 0, 0, 0, 0];
 /// The vendor UI allows 1 to 10 on a related board. 0 is what this one reports.
-const MAX: u8 = 10;
+pub const MAX: u8 = 10;
 
 /// A range-checked 06 request. The private field makes `new` the only source.
 pub struct DebounceFrame([u8; 64]);
@@ -65,6 +65,11 @@ fn preflight(dev: &mut impl Port) -> Result<(Value, u8)> {
         return Err(Error::other("Debounce reads disagree. Nothing was written"));
     }
     Ok((id, value_of(&page)?))
+}
+
+/// Read only. Same checks as before a write.
+pub fn read_debounce(dev: &mut impl Port) -> Result<u8> {
+    Ok(preflight(dev)?.1)
 }
 
 fn write_checked(dev: &mut impl Port, value: u8, pause: impl Fn(Duration)) -> Result<()> {
