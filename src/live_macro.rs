@@ -254,7 +254,7 @@ pub fn macro_test(
 ) -> Result<()> {
     const F24: u8 = 115;
     let _ = writeln!(out, "Reading everything first. This takes about 35 seconds.");
-    let (id, maps) = preflight(dev, out)?;
+    let (id, _, maps) = preflight(dev, out)?;
     let spot = macro_spot(&maps)?;
     let all = everything(dev)?;
     let before = read_slots(dev)?;
@@ -374,7 +374,7 @@ mod tests {
             match h[0] {
                 0x8f if self.wrong_model => out[1] = 0x98,
                 0x83 => out[2] = self.rate,
-                0x84 => (),
+                0x84 => out = packet(h)?[1..].try_into().unwrap(),
                 0x90 if h[1] == 1 => {
                     let at = usize::from(h[4]) * 64;
                     out.copy_from_slice(&self.combos[at..at + 64]);

@@ -27,8 +27,9 @@ with evidence, distinguishing vendor code from actual wired observations.
   intact files our own commands saved from a live read of this model and
   firmware. Snapshots never supply them.
 - Current limits: 0c writes picture slot 4 only. 0a writes single keys on
-  layer 0, never on an inactive layer: that copies the whole active layer over it.
-  key-test did so while both were alike, and now refuses otherwise. 10 writes single
+  the layer of the active profile, never on an inactive one: that copies the whole
+  active layer over it. The active profile is checked before every key frame.
+  key-test wrote to an inactive layer and is retired. 10 writes single
   Fn combos in the Windows and Mac maps. fn-test passed live on 2026-12-24.
   Enter and Fn are never remapped. 65 writes only the
   switch type. switch-set is retired in favor of switch-all.
@@ -37,7 +38,7 @@ with evidence, distinguishing vendor code from actual wired observations.
   The board has 32 macro slots, not 50. Never write slot 32 or up, it is
   picture storage. 0b so far only writes and erases the macro-test tap in an unused slot. Macros are
   parked: the board ignored three writes, so do not try other formats without
-  asking. 04 switches profiles in profile-test and profile-home only. Slots
+  asking. 04 switches profiles, and passed profile-test live on 2026-12-24. Slots
   that already hold data are not ours to overwrite without asking the owner.
 - Approved exception, 2026-12-24: rgb-paint may replace the saved color of all
   effects, though only the one showing can be backed up. It must ask first.

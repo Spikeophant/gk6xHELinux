@@ -12,9 +12,6 @@ const PROTECTED: [u32; 2] = [0x0000_2800, 0x0a01_0000];
 const NO_KEY: usize = 85;
 /// Media keys as sent on the wire: next, previous, play/pause, mute, up, down.
 const MEDIA: [u32; 6] = [0xb5, 0xb6, 0xcd, 0xe2, 0xe9, 0xea];
-/// Unused, so key-test writes here. key-set writes layer 0, the one in use.
-pub const TEST_LAYER: u8 = 3;
-pub const MAIN_LAYER: u8 = 0;
 
 /// Empty, one plain key or modifier, or one media key.
 pub fn actions() -> impl Iterator<Item = u32> {
@@ -182,9 +179,10 @@ pub fn play(slot: u8) -> Result<u32> {
 pub struct KeyFrame([u8; 64]);
 
 impl KeyFrame {
+    /// The layer must also be the active one when this is sent.
     pub fn new(layer: u8, i: usize, value: u32) -> Result<Self> {
-        if layer != TEST_LAYER && layer != MAIN_LAYER {
-            return Err(Error::other("Only layers 0 and 3 may be written"));
+        if layer > 3 {
+            return Err(Error::other("Layers are 0 to 3"));
         }
         if !is_target(i) || !actions().any(|v| v == value) {
             return Err(Error::other("Key or action not allowed"));
@@ -323,8 +321,8 @@ mod tests {
         assert_eq!(f.bytes()[..12], [0x0a, 3, 3, 0, 0, 1, 0, 0xee, 0, 0, 0x29, 0]);
         assert!(f.bytes()[12..].iter().all(|&b| b == 0));
         for (layer, i, value) in [
-            (1, 3, 0x2900),
-            (2, 3, 0x2900),
+            (1, 81, 0x2900),
+            (2, 65, 0x2900),
             (0, 81, 0x2900),
             (0, 65, 0x2900),
             (4, 3, 0x2900),

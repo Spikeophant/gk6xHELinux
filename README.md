@@ -73,9 +73,10 @@ typed-confirmation prompt.
 | Restore lighting | `gk68 rgb-restore FILE` |
 | Apply a per-key theme | `gk68 theme-set themes/cyberpastel.json` |
 | Restore picture slot 4 | `gk68 theme-restore FILE` |
-| Change base-layer keys | `gk68 key-set caps=esc` |
+| Change keys on the active profile | `gk68 key-set caps=esc` |
 | Change Windows Fn combos | `gk68 fn-set up=pageup` |
 | Change Mac Fn combos | `gk68 fn-set --mac up=pageup` |
+| Switch profile | `gk68 profile-set 2` |
 | Restore keymaps | `gk68 key-restore FILE` or `gk68 fn-restore FILE` |
 | Set switch types | `gk68 switch-all mechanical` or `gk68 switch-all magnetic` |
 | Set debounce | `gk68 debounce-set 5` |
@@ -83,7 +84,8 @@ typed-confirmation prompt.
 | Restore settings | `gk68 debounce-restore FILE` or `gk68 option-restore FILE` |
 
 For supported option names and values, see the Settings section in the GUI or
-`src/live_options.rs`. `key-set` changes layer 0; Enter and Fn are fixed.
+`src/live_options.rs`. `key-set` changes the active profile; Enter and Fn
+are fixed. Fn combos, lighting and settings are shared by all four profiles.
 `fn-set` selects the Windows map by default and the Mac map with `--mac`.
 Key changes that could interrupt typing ask you to type a phrase to keep them;
 otherwise they undo automatically.
@@ -108,7 +110,6 @@ The following commands write temporary values and restore them. Run only when
 you understand the indicated test and its limits:
 
 ```fish
-target/debug/gk68 key-test --write
 target/debug/gk68 fn-test --write
 target/debug/gk68 option-test --write
 target/debug/gk68 macro-test --write

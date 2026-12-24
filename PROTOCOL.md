@@ -297,8 +297,13 @@ to 31 are FF-filled.
 
 ### Profile setter
 
-Vendor code only until profile-test has run. 04 profile, checksum in byte 7, and
-a 200 ms wait. The profile number is also the layer number of 8a and 0a.
+04 profile, checksum in byte 7, and a 200 ms wait. The profile number is also
+the layer number of 8a and 0a. On 2026-12-24 profile-test switched to profile 1
+(the second) and back. 84 followed, so its byte 1 is confirmed. No other group
+differed there, though debounce, switch types, polling and lighting were not at
+their factory values, so those are shared. The v4 entry for 2967 has layer 4 and
+fnSysLayer win 1, mac 1, so the Fn maps are shared as well and 10 always uses
+profile 0. Not known: whether the choice survives a power cycle.
 
 ### Option setters
 

@@ -57,11 +57,6 @@ impl View {
             View::Main | View::Lighting | View::Settings => None,
         }
     }
-
-    /// Where this tab keeps its planned changes.
-    fn plan(self) -> usize {
-        self.os().map_or(0, |os| usize::from(os) + 1)
-    }
 }
 
 /// An assignable action, shown by name in the search box.
@@ -98,6 +93,7 @@ struct Job {
     /// Lighting read back after the write.
     lights: Option<Lights>,
     settings: Option<Settings>,
+    profile: Option<u8>,
     answer: Sender<bool>,
     lines: Vec<String>,
     saved: Option<String>,
@@ -126,8 +122,8 @@ struct App {
     status: Status,
     view: View,
     selected: Option<usize>,
-    /// Changes per map, indexed by View::plan.
-    plans: [BTreeMap<usize, u32>; 3],
+    /// Changes per map: the four profiles, then both Fn maps. See App::map.
+    plans: [BTreeMap<usize, u32>; 6],
     choices: combo_box::State<Choice>,
     fn_choices: combo_box::State<Choice>,
     copied: bool,
@@ -156,6 +152,7 @@ enum Message {
     PickOption(Change),
     ApplyOption,
     SetSwitches(Switches),
+    SetProfile(u8),
     Undo,
     Writer(Event),
     /// The writer's channel ended. Only news if it never said Done.
@@ -212,6 +209,7 @@ impl App {
             restoring: matches!(order, Order::Restore(_)),
             lights: None,
             settings: None,
+            profile: None,
             answer,
             lines: vec![],
             saved: None,
@@ -235,7 +233,7 @@ impl App {
         let stuck = result.as_ref().is_err_and(|e| e.contains(STUCK) || e.contains(RESET_FAILED));
         let failed = result.is_err();
         // These undo themselves. No backup means nothing was written.
-        let undone = failed && matches!(job.kind, Kind::Keys | Kind::Fn | Kind::Switches | Kind::Option) && !stuck;
+        let undone = failed && matches!(job.kind, Kind::Keys | Kind::Fn | Kind::Switches | Kind::Option | Kind::Profile) && !stuck;
         let left_changed = job.saved.is_some() && !undone;
         self.outcome = Some(result.map(|()| match job.kind {
             _ if job.restoring => "Undone. The earlier settings are back and verified.",
@@ -247,6 +245,7 @@ impl App {
             Kind::Debounce => "Done. The new debounce is on the keyboard and verified.",
             Kind::Option => "Done. The new setting is on the keyboard and verified.",
             Kind::Switches => "Done. The new switch type is on the keyboard and verified.",
+            Kind::Profile => "Done. The keyboard is on the new profile.",
             Kind::Theme => "Done. The theme is on the keyboard and verified.",
         }));
         if job.restoring && !failed {
@@ -275,6 +274,12 @@ impl App {
         }
         if let (Some(settings), Status::Ready(board)) = (job.settings, &mut self.status) {
             board.settings = settings;
+            return Task::none();
+        }
+        // A verified switch changed no keys, and the board has all four profiles.
+        if let (Some(profile), false, Status::Ready(board)) = (job.profile, failed, &mut self.status) {
+            board.keys.profile = profile;
+            self.selected = None;
             return Task::none();
         }
         self.update(Message::Read)
@@ -316,7 +321,8 @@ impl App {
             Message::Loaded(Ok(board)) => {
                 // Drop plans the board already has, such as after key-set ran.
                 let keys = &board.keys;
-                for (plan, map) in self.plans.iter_mut().zip([&keys.main, &keys.fn_win, &keys.fn_mac]) {
+                let maps = keys.layers.iter().chain([&keys.fn_win, &keys.fn_mac]);
+                for (plan, map) in self.plans.iter_mut().zip(maps) {
                     plan.retain(|&i, value| map[i] != *value);
                 }
                 self.status = Status::Ready(board);
@@ -332,14 +338,15 @@ impl App {
                     return Task::none();
                 };
                 let map = match self.view {
-                    View::Main => &keys.main,
-                    View::FnWin => &keys.fn_win,
-                    View::FnMac => &keys.fn_mac,
+                    View::Main => keys.main(),
+                    View::FnWin => &keys.fn_win[..],
+                    View::FnMac => &keys.fn_mac[..],
                     View::Lighting | View::Settings => return Task::none(),
                 };
                 if let Some(i) = self.selected.filter(|&i| is_target(i)) {
-                    let plan = &mut self.plans[self.view.plan()];
-                    if map[i] == value {
+                    let same = map[i] == value;
+                    let plan = &mut self.plans[self.map()];
+                    if same {
                         plan.remove(&i);
                     } else {
                         plan.insert(i, value);
@@ -347,20 +354,16 @@ impl App {
                 }
             }
             Message::Unplan(i) => {
-                self.plans[self.view.plan()].remove(&i);
+                self.plans[self.map()].remove(&i);
             }
-            Message::Clear => self.plans[self.view.plan()].clear(),
+            Message::Clear => self.plans[self.map()].clear(),
             Message::Copy => {
                 self.copied = true;
                 return clipboard::write(self.command());
             }
             Message::Apply => {
-                let changes = self.changes();
-                if matches!(self.status, Status::Ready(_)) && !changes.is_empty() {
-                    return self.write(match self.view.os() {
-                        Some(os) => Order::Fn(os, changes),
-                        None => Order::Keys(changes),
-                    });
+                if matches!(self.status, Status::Ready(_)) && !self.planned().is_empty() {
+                    return self.write(self.order());
                 }
             }
             Message::Pick(pick) => {
@@ -390,6 +393,11 @@ impl App {
             Message::SetSwitches(to) => {
                 if matches!(self.status, Status::Ready(_)) {
                     return self.write(Order::Switches(to));
+                }
+            }
+            Message::SetProfile(n) => {
+                if matches!(self.status, Status::Ready(_)) && n != self.profile() {
+                    return self.write(Order::Profile(n));
                 }
             }
             Message::ResetDraft => self.draft = Draft::default(),
@@ -424,6 +432,7 @@ impl App {
                     Event::Saved(path) => job.saved = Some(path),
                     Event::Lights(lights) => job.lights = Some(lights),
                     Event::Settings(settings) => job.settings = Some(settings),
+                    Event::Profile(profile) => job.profile = Some(profile),
                     Event::Left(left) => job.left = left,
                     Event::Ask(phrase) => {
                         job.ask = Some(phrase);
@@ -485,19 +494,40 @@ impl App {
             return name;
         }
         match &self.status {
-            Status::Ready(Board { keys, .. }) if keys.main[i] != BASE[i] => {
-                format!("Fn + {name} (your {})", binding(keys.main[i]))
+            Status::Ready(Board { keys, .. }) if keys.main()[i] != BASE[i] => {
+                format!("Fn + {name} (your {})", binding(keys.main()[i]))
             }
             _ => format!("Fn + {name}"),
         }
     }
 
+    /// The active one, or 0 while it is not known.
+    fn profile(&self) -> u8 {
+        match &self.status {
+            Status::Ready(board) => board.keys.profile,
+            _ => 0,
+        }
+    }
+
+    /// Where the open tab keeps its planned changes.
+    fn map(&self) -> usize {
+        usize::from(self.view.os().map_or(self.profile(), |os| os + 4))
+    }
+
     fn planned(&self) -> &BTreeMap<usize, u32> {
-        &self.plans[self.view.plan()]
+        &self.plans[self.map()]
     }
 
     fn changes(&self) -> Vec<(usize, u32)> {
         self.planned().iter().map(|(&i, &value)| (i, value)).collect()
+    }
+
+    /// What Apply sends.
+    fn order(&self) -> Order {
+        match self.view.os() {
+            Some(os) => Order::Fn(os, self.changes()),
+            None => Order::Keys(self.profile(), self.changes()),
+        }
     }
 
     fn command(&self) -> String {
@@ -553,6 +583,7 @@ impl App {
                 Kind::Theme => "lighting and pictures",
                 Kind::Debounce => "debounce",
                 Kind::Option => "settings",
+                Kind::Profile => "profile number",
                 Kind::Switches => "switch types",
             };
             out = out.push(
@@ -589,9 +620,9 @@ impl App {
             return scrollable(page.padding(iced::Padding::ZERO.right(16))).into();
         }
         let (map, default): (_, &[u32; 128]) = match self.view {
-            View::Main | View::Lighting | View::Settings => (&keys.main, &BASE),
-            View::FnWin => (&keys.fn_win, &WIN),
-            View::FnMac => (&keys.fn_mac, &MAC),
+            View::Main | View::Lighting | View::Settings => (keys.main(), &BASE),
+            View::FnWin => (&keys.fn_win[..], &WIN),
+            View::FnMac => (&keys.fn_mac[..], &MAC),
         };
         let lines = board::rows().into_iter().map(|line| {
             let caps = line.into_iter().map(|cap| match self.view {
@@ -615,11 +646,26 @@ impl App {
                 .width(330);
             page.push(row![effect, themes].spacing(16))
         } else {
-            page.push(self.legend())
+            page.push((self.view == View::Main).then(|| self.profiles()))
+                .push(self.legend())
                 .push(row![self.editor(map, default), self.plan()].spacing(16))
         };
         // Keep clear of the scrollbar.
         scrollable(page.padding(iced::Padding::ZERO.right(16))).into()
+    }
+
+    /// Switches at once. Undo and the profile buttons both lead back.
+    fn profiles(&self) -> Element<'_, Message> {
+        let chips = (0..4).map(|n| {
+            chip_button(format!("Profile {}", n + 1), n == self.profile(), Message::SetProfile(n))
+        });
+        row![
+            row(chips).spacing(6),
+            hint("Each profile has its own keys. Fn combos, lighting and settings are shared."),
+        ]
+        .spacing(14)
+        .align_y(Center)
+        .into()
     }
 
     fn legend(&self) -> Element<'_, Message> {
@@ -771,6 +817,7 @@ fn writing(job: &Job) -> Element<'_, Message> {
         Kind::Theme => "Storing the theme",
         Kind::Debounce => "Changing the debounce",
         Kind::Option => "Changing the setting",
+        Kind::Profile => "Switching the profile",
         Kind::Switches => "Changing the switch type",
     };
     let mut out = column![heading(title)];
@@ -915,8 +962,15 @@ mod tests {
         Lights { values, mode }
     }
 
+    /// On profile 1, with factory keys on the others.
+    fn keys(main: Vec<u32>) -> Keys {
+        let factory = || BASE.to_vec();
+        let layers = [main, factory(), factory(), factory()];
+        Keys { profile: 0, layers, fn_win: WIN.to_vec(), fn_mac: MAC.to_vec() }
+    }
+
     fn loaded(main: Vec<u32>) -> Message {
-        let keys = Keys { main, fn_win: WIN.to_vec(), fn_mac: MAC.to_vec() };
+        let keys = keys(main);
         Message::Loaded(Ok(Board { keys, lights: Ok(lights(RAIN)), settings: settings() }))
     }
 
@@ -990,7 +1044,7 @@ mod tests {
             assert!(app.command().contains("fn-set"));
             // A remapped key is named by its place and by what it sends now.
             if let Status::Ready(board) = &mut app.status {
-                board.keys.main[87] = 0x4d00;
+                board.keys.layers[0][87] = 0x4d00;
             }
             let _ = app.update(Message::Select(87));
             assert!(ui(&app).find("Fn + Page Up (your End)").is_ok());
@@ -1007,7 +1061,7 @@ mod tests {
             expected[16 + usize::from(os)][82 * 4..83 * 4].copy_from_slice(&[0, 0, 0x4b, 0]);
             assert_eq!(*dev.maps.lock().unwrap(), expected);
             assert!(matches!(app.status, Status::Reading), "the maps are read again");
-            let mut keys = Keys { main: BASE.to_vec(), fn_win: WIN.to_vec(), fn_mac: MAC.to_vec() };
+            let mut keys = keys(BASE.to_vec());
             if os == 0 { keys.fn_win[82] = 0x4b00 } else { keys.fn_mac[82] = 0x4b00 }
             let _ = app.update(Message::Loaded(Ok(Board { keys, lights: Ok(lights(RAIN)), settings: settings() })));
             assert!(app.planned().is_empty());
@@ -1050,6 +1104,64 @@ mod tests {
     }
 
     #[test]
+    fn profiles_switch_edit_and_undo_in_order() {
+        let dev = fake();
+        let before = dev.maps.lock().unwrap().clone();
+        let mut app = ready();
+        let _ = app.update(loaded(BASE.to_vec()));
+        // A plan stays with the profile it was made for.
+        let _ = app.update(Message::Select(9));
+        let _ = app.update(Message::Assign(Choice(0x0500)));
+        click(&mut app, "Profile 3");
+        drive(&mut app, &dev, Order::Profile(2), |_| panic!("factory keys need no phrase"));
+        assert!(matches!(app.outcome, Some(Ok(_))), "{:?}", app.outcome);
+        assert!(app.profile() == 2 && *dev.profile.lock().unwrap() == 2);
+        assert!(app.planned().is_empty() && app.plans[0].len() == 1);
+        click(&mut app, "Profile 3");
+        assert!(app.job.is_none(), "already there");
+
+        let _ = app.update(Message::Select(CAPS));
+        let _ = app.update(Message::Assign(Choice(0x2900)));
+        let _ = app.update(Message::Apply);
+        let order = app.order();
+        assert_eq!(order, Order::Keys(2, vec![(CAPS, 0x2900)]));
+        drive(&mut app, &dev, order, |app| {
+            let phrase = app.job.as_ref().unwrap().ask.unwrap();
+            let _ = app.update(Message::Typed(phrase.into()));
+            let _ = app.update(Message::Confirm);
+        });
+        let mut expected = before.clone();
+        expected[8][CAPS * 4 + 2] = 0x29;
+        assert!(*dev.maps.lock().unwrap() == expected, "{:?}", app.outcome);
+
+        // Undo takes back the keys, then the switch.
+        for (kind, profile) in [(Kind::Keys, 2), (Kind::Profile, 0)] {
+            let mut keys = keys(BASE.to_vec());
+            keys.profile = 2;
+            let _ = app.update(Message::Loaded(Ok(Board { keys, lights: Ok(lights(RAIN)), settings: settings() })));
+            let backup = app.undo.last().unwrap().clone();
+            assert_eq!(backup.kind, kind);
+            click(&mut app, "Undo last change");
+            drive(&mut app, &dev, Order::Restore(backup.clone()), |_| panic!());
+            assert!(matches!(app.outcome, Some(Ok(_))), "{:?}", app.outcome);
+            assert_eq!(*dev.maps.lock().unwrap(), before);
+            assert_eq!(*dev.profile.lock().unwrap(), profile);
+            std::fs::remove_file(backup.path).unwrap();
+        }
+        assert!(app.profile() == 0 && app.planned().len() == 1);
+    }
+
+    #[test]
+    fn a_failed_switch_reads_the_board_again() {
+        let dev = Fake { accept: 0, ..fake() };
+        let mut app = ready();
+        click(&mut app, "Profile 2");
+        drive(&mut app, &dev, Order::Profile(1), |_| panic!());
+        assert!(matches!(&app.outcome, Some(Err(e)) if e.contains("back and verified")));
+        assert!(app.undo.is_empty() && matches!(app.status, Status::Reading));
+    }
+
+    #[test]
     fn a_failed_read_says_why() {
         let mut app = App::new(Status::Reading);
         assert!(ui(&app).click("Read again").is_ok());
@@ -1069,6 +1181,7 @@ mod tests {
         rgb: Arc<Mutex<[u8; 7]>>,
         pictures: Arc<Mutex<[[u8; 384]; 5]>>,
         debounce: Arc<Mutex<u8>>,
+        profile: Arc<Mutex<u8>>,
         types: Arc<Mutex<Vec<u8>>>,
         /// Pages by read opcode.
         options: Arc<Mutex<BTreeMap<u8, Page>>>,
@@ -1085,6 +1198,7 @@ mod tests {
             rgb: Arc::new(Mutex::new(RAIN)),
             pictures: Arc::new(Mutex::new([[0; 384]; 5])),
             debounce: Arc::new(Mutex::new(10)),
+            profile: Arc::default(),
             types: Arc::new(Mutex::new(vec![0; 128])),
             options: Arc::new(Mutex::new(BTreeMap::from([0x83, 0x89, 0x91, 0x97].map(|op| {
                 let mut page = [0; 64];
@@ -1121,7 +1235,7 @@ mod tests {
                     return Ok(page);
                 }
                 0x84 => {
-                    page[0] = 0x84;
+                    (page[0], page[1], page[7]) = (0x84, *self.profile.lock().unwrap(), !0x84);
                     return Ok(page);
                 }
                 0x87 => {
@@ -1163,6 +1277,12 @@ mod tests {
                 let at = usize::from(b[2]) * 4;
                 self.maps.lock().unwrap()[usize::from(b[1]) * 4][at..at + 4]
                     .copy_from_slice(&b[8..12]);
+            }
+            Ok(())
+        }
+        fn write_profile(&mut self, frame: &gk68::live_profile::ProfileFrame) -> gk68::Result<()> {
+            if self.accepts() {
+                *self.profile.lock().unwrap() = frame.bytes()[1];
             }
             Ok(())
         }
@@ -1256,7 +1376,7 @@ mod tests {
         let _ = app.update(Message::Select(9));
         let _ = app.update(Message::Assign(Choice(0x0500)));
         click(&mut app, "Apply to keyboard");
-        (app, Order::Keys(vec![(9, 0x0500)]))
+        (app, Order::Keys(0, vec![(9, 0x0500)]))
     }
 
     #[test]
@@ -1334,7 +1454,7 @@ mod tests {
             let (answer, answers) = channel::<bool>();
             drop(answer);
             let stream = listening.then_some(stream);
-            let order = Order::Keys(vec![(9, 0x0500)]);
+            let order = Order::Keys(0, vec![(9, 0x0500)]);
             let (port, path) = (dev.clone(), temp_path());
             let tick = Duration::from_secs(1);
             writer::run(|| Ok(port), order, |_: &str| Ok(path.clone()), &events, &answers, |_| (), tick);
@@ -1652,7 +1772,7 @@ mod tests {
         pick(&mut app, Pick::Brightness(0));
         assert!(ui(&app).find("Apply theme").is_err());
         // Lighting this tool does not know leaves the keys usable.
-        let keys = Keys { main: BASE.to_vec(), fn_win: WIN.to_vec(), fn_mac: MAC.to_vec() };
+        let keys = keys(BASE.to_vec());
         let _ = app.update(Message::Loaded(Ok(Board { keys, lights: Err("mode 22".into()), settings: settings() })));
         for message in [Message::ApplyTheme, Message::ApplyLights] {
             let _ = app.update(message);
@@ -1690,7 +1810,7 @@ mod tests {
                 println!("Fn+{}: {} -> {}", position(i), binding(factory), binding(now));
             }
         }
-        for (i, (&now, &factory)) in keys.main.iter().zip(&BASE).enumerate() {
+        for (i, (&now, &factory)) in keys.main().iter().zip(&BASE).enumerate() {
             if now != factory {
                 println!("{}: {} -> {}", position(i), binding(factory), binding(now));
             }

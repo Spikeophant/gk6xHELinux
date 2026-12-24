@@ -4,6 +4,7 @@ use gk68::live::{Port, paint_effects, read_lights, rgb_restore, rgb_set};
 use gk68::live_debounce::{debounce_restore, debounce_set};
 use gk68::live_keymap::{fn_restore, fn_set, key_restore, key_set};
 use gk68::live_options::{Change, option_restore, option_set};
+use gk68::live_profile::{profile_restore, profile_set, read_profile};
 use gk68::live_switch::{PHRASE, Switches, switches_restore, switches_set};
 use gk68::live_theme::{theme_restore, theme_set};
 use gk68::rgb::{self, Lights, Paint};
@@ -33,6 +34,7 @@ pub enum Kind {
     Debounce,
     Switches,
     Option,
+    Profile,
 }
 
 impl Kind {
@@ -50,7 +52,8 @@ pub struct Backup {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Order {
-    Keys(Vec<(usize, u32)>),
+    /// The profile they were planned for, and the changes.
+    Keys(u8, Vec<(usize, u32)>),
     /// Which Fn map, and its changes.
     Fn(u8, Vec<(usize, u32)>),
     /// The same flags as rgb-set.
@@ -61,13 +64,15 @@ pub enum Order {
     Debounce(u8),
     Switches(Switches),
     Option(Change),
+    /// Switch to this one, 0 to 3.
+    Profile(u8),
     Restore(Backup),
 }
 
 impl Order {
     pub fn kind(&self) -> Kind {
         match self {
-            Order::Keys(_) => Kind::Keys,
+            Order::Keys(..) => Kind::Keys,
             Order::Fn(..) => Kind::Fn,
             Order::Lights(_) => Kind::Lights,
             Order::Paint(_) => Kind::Paint,
@@ -75,6 +80,7 @@ impl Order {
             Order::Debounce(_) => Kind::Debounce,
             Order::Switches(_) => Kind::Switches,
             Order::Option(_) => Kind::Option,
+            Order::Profile(_) => Kind::Profile,
             Order::Restore(backup) => backup.kind,
         }
     }
@@ -91,6 +97,8 @@ pub enum Event {
     Lights(Lights),
     /// Debounce and switch types after an order that may have changed them.
     Settings(Settings),
+    /// The active profile after an order that may have switched it.
+    Profile(u8),
     Done(std::result::Result<(), String>),
 }
 
@@ -145,6 +153,11 @@ pub fn run<P: Port>(
         if matches!(kind, Kind::Debounce | Kind::Switches | Kind::Option) {
             let _ = events.unbounded_send(Event::Settings(settings::read(&mut dev)));
         }
+        if kind == Kind::Profile
+            && let Ok(profile) = read_profile(&mut dev)
+        {
+            let _ = events.unbounded_send(Event::Profile(profile));
+        }
         result
     });
     let _ = events.unbounded_send(Event::Done(result.map_err(|e| e.to_string())));
@@ -172,8 +185,8 @@ fn carry_out(
         Ok(wait(events, answers, tick))
     };
     match order {
-        Order::Keys(changes) => {
-            key_set(dev, &changes, |v| keep("keymap", v), confirm, pause, out)
+        Order::Keys(profile, changes) => {
+            key_set(dev, Some(profile), &changes, |v| keep("keymap", v), confirm, pause, out)
         }
         Order::Fn(os, changes) => fn_set(dev, os, &changes, |v| keep("keymap", v), pause, out),
         Order::Lights(args) => rgb_set(dev, &rgb::parse(&args)?, |v| keep("rgb", v), pause, out),
@@ -189,6 +202,9 @@ fn carry_out(
         Order::Option(change) => {
             option_set(dev, change, |v| keep("option", v), confirm, pause, out)
         }
+        Order::Profile(n) => {
+            profile_set(dev, n, |v| keep("profile", v), confirm, pause, out)
+        }
         Order::Restore(Backup { kind, path }) => {
             let file = serde_json::from_slice(&std::fs::read(path)?)?;
             match kind {
@@ -198,6 +214,7 @@ fn carry_out(
                 Kind::Theme => theme_restore(dev, &file, pause, out),
                 Kind::Debounce => debounce_restore(dev, &file, pause, out),
                 Kind::Option => option_restore(dev, &file, pause, out),
+                Kind::Profile => profile_restore(dev, &file, confirm, pause, out),
                 Kind::Switches => switches_restore(dev, &file, || confirm(PHRASE), pause, out),
             }
         }

@@ -89,6 +89,7 @@ fn main() -> Result<()> {
             };
             live_keymap::key_set(
                 &mut dev,
+                None,
                 &changes,
                 keep,
                 |text| confirm_typed(text, 60, |line| live_switch::same_typed(line, text)),
@@ -100,17 +101,6 @@ fn main() -> Result<()> {
             let file = serde_json::from_slice(&fs::read(path)?)?;
             let mut dev = Device::open(&discover()?)?;
             live_keymap::key_restore(&mut dev, &file, std::thread::sleep, &mut io::stdout())?;
-        }
-        [cmd, flag] if cmd == "key-test" && flag == "--write" => {
-            let path = backup_path("keymap")?;
-            let mut dev = Device::open(&discover()?)?;
-            let keep = |v: &Value| {
-                save(&path, v)?;
-                println!("Saved all keymaps in {path}");
-                Ok(())
-            };
-            live_keymap::key_test(&mut dev, keep, std::thread::sleep, &mut io::stdout())?;
-            println!("Key write test passed. All keymaps are as they were.");
         }
         [cmd, rest @ ..] if cmd == "fn-set" && !rest.is_empty() => {
             let (os, rest) = match rest {
@@ -297,6 +287,25 @@ fn main() -> Result<()> {
             live_profile::profile_test(&mut dev, keep, std::thread::sleep, &mut io::stdout())?;
             println!("Profile test passed. Profile 1 is back and everything is as it was.");
         }
+        [cmd, n] if cmd == "profile-set" => {
+            let n = n.parse().ok().filter(|n| (1..=4).contains(n));
+            let n: u8 = n.ok_or_else(|| io::Error::other("Profiles are 1 to 4"))?;
+            let path = backup_path("profile")?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Undo with  gk68 profile-set {}", v["profile"].as_u64().unwrap_or(0) + 1);
+                Ok(())
+            };
+            live_profile::profile_set(
+                &mut dev,
+                n - 1,
+                keep,
+                |text| confirm_typed(text, 60, |line| live_switch::same_typed(line, text)),
+                std::thread::sleep,
+                &mut io::stdout(),
+            )?;
+        }
         [cmd] if cmd == "profile-home" => {
             let mut dev = Device::open(&discover()?)?;
             live_profile::profile_home(&mut dev, std::thread::sleep, &mut io::stdout())?;
@@ -374,10 +383,10 @@ fn main() -> Result<()> {
                  | rgb-paint cyberpastel|dazzle --write | theme FILE [--slot 0-4] \
                  | theme-set FILE [--brightness 1-4] | theme-restore SAVED_FILE \
                  | debounce-set 0-10 | debounce-restore FILE \
-                 | profile-test --write | profile-home | macro-test --write | option-test --write | option-set NAME VALUE | option-restore FILE \
+                 | profile-set 1-4 | profile-test --write | profile-home | macro-test --write | option-test --write | option-set NAME VALUE | option-restore FILE \
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
-                 | keymap FILE [--layer 0-3] KEY=ACTION... | key-test --write \
+                 | keymap FILE [--layer 0-3] KEY=ACTION... \
                  | key-set KEY=ACTION... | key-restore FILE \
                  | fn-test --write | fn-set [--mac] KEY=ACTION... | fn-restore FILE",
             ));
