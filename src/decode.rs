@@ -5,7 +5,7 @@ use crate::snapshot::{Snapshot, matrix_name};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-fn usage(n: u8) -> String {
+pub(crate) fn usage(n: u8) -> String {
     match n {
         4..=29 => char::from(b'A' + (n - 4)).to_string(),
         30..=38 => (n - 29).to_string(),

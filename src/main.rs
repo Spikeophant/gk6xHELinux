@@ -1,7 +1,8 @@
 //! Command line. The work is in the library.
 use gk68::snapshot::capture;
 use gk68::{Device, Result, backup_path, discover, dynamic_light, hex, identity, load, save};
-use gk68::{chatter, decode, diff, keymap, live, live_debounce, live_keymap, live_macro, live_options, live_profile, live_switch, live_theme, rgb, snapshot, theme};
+use gk68::{chatter, decode, diff, keymap, live, live_debounce, live_keymap, live_macro, live_options, live_profile, live_switch, live_theme, rgb, snapshot, theme, via};
+use gk68::if68::IF68;
 use serde_json::Value;
 use std::ffi::c_int;
 use std::fs;
@@ -36,6 +37,10 @@ fn main() -> Result<()> {
 
     match args.as_slice() {
         [cmd] if cmd == "scan" => println!("3151:5030 interface 02 {}", discover()?.0),
+        [cmd] if cmd == "if68-read" => {
+            let mut dev = via::Device::open(&IF68)?;
+            print!("{}", via::render(&via::read(&mut dev, &IF68)?, &IF68));
+        }
         [cmd] if cmd == "identity" => {
             println!(
                 "{}",
@@ -387,7 +392,7 @@ fn main() -> Result<()> {
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
                  | keymap FILE [--layer 0-3] KEY=ACTION... \
-                 | key-set KEY=ACTION... | key-restore FILE \
+                 | if68-read | key-set KEY=ACTION... | key-restore FILE \
                  | fn-test --write | fn-set [--mac] KEY=ACTION... | fn-restore FILE",
             ));
         }

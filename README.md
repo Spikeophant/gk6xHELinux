@@ -19,7 +19,7 @@ cargo build --locked
 cargo run -p gk68-gui
 ```
 
-Install `70-gk68.rules` and reconnect the keyboard if you need USB access:
+Install `70-gk68.rules` (or `70-if68.rules` for the Yunzii IF68) and reconnect the keyboard if you need USB access:
 
 ```fish
 sudo install -m 0644 70-gk68.rules /etc/udev/rules.d/70-gk68.rules
@@ -125,6 +125,11 @@ one-key theme or RGB effect sweep, `rgb-paint cyberpastel --write` changes the
 saved color for all color-capable effects. It can back up only the currently
 shown effect, so ask the owner before using it. The `switch-set` command is
 retired; use `switch-all`.
+
+## Yunzii IF68
+
+`gk68 if68-read` shows the keys, knob and lighting of a wired Yunzii IF68 over
+VIA. It only reads. Close VIA in the browser first.
 
 ## Limits
 

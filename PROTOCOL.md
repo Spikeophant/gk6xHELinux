@@ -304,6 +304,7 @@ differed there, though debounce, switch types, polling and lighting were not at
 their factory values, so those are shared. The v4 entry for 2967 has layer 4 and
 fnSysLayer win 1, mac 1, so the Fn maps are shared as well and 10 always uses
 profile 0. Not known: whether the choice survives a power cycle.
+The owner then used the window to switch profiles and reported that it works.
 
 ### Option setters
 

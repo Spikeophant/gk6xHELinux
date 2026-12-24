@@ -42,6 +42,10 @@ with evidence, distinguishing vendor code from actual wired observations.
   that already hold data are not ours to overwrite without asking the owner.
 - Approved exception, 2026-12-24: rgb-paint may replace the saved color of all
   effects, though only the one showing can be backed up. It must ask first.
+- The Yunzii IF68 (src/via.rs, src/if68.rs) is read only. The GK68 write
+  approval does not cover it: agree on rules with the owner before the first write.
+  Never send VIA 0a (EEPROM reset), 0b (bootloader), 06 or 10 (resets), and never
+  assign its LVGL_BOOT, RESET_BOOT or U_EE_CLR keys.
 - Match the exact USB interface and feature descriptor. Confirm identity before
   settings reads. Never select by hidraw number alone.
 - Keep original captures private, immutable by convention and outside git.

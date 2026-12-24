@@ -3,6 +3,7 @@
 pub mod chatter;
 pub mod decode;
 pub mod diff;
+pub mod if68;
 pub mod keymap;
 pub mod layout;
 pub mod live;
@@ -16,6 +17,7 @@ pub mod live_theme;
 pub mod rgb;
 pub mod snapshot;
 pub mod theme;
+pub mod via;
 use serde_json::{Value, json};
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::fs::{self, OpenOptions};
@@ -30,7 +32,30 @@ const DESC: &[u8] = &[
     6, 255, 255, 9, 2, 161, 1, 9, 2, 21, 128, 37, 127, 149, 64, 117, 8, 177, 2, 192,
 ];
 
+/// What must match before a keyboard is opened.
+pub struct Usb {
+    pub name: &'static str,
+    pub vendor: &'static str,
+    pub id: &'static str,
+    pub product: &'static str,
+    pub interface: &'static str,
+    pub descriptor: &'static [u8],
+}
+
+const GK68: Usb = Usb {
+    name: "GK68",
+    vendor: "3151",
+    id: "5030",
+    product: "Skyloong Gaming Keyboard",
+    interface: "02",
+    descriptor: DESC,
+};
+
 pub fn discover() -> Result<(String, PathBuf)> {
+    find(&GK68)
+}
+
+fn find(want: &Usb) -> Result<(String, PathBuf)> {
     let mut matches = vec![];
     for entry in fs::read_dir("/sys/class/hidraw")? {
         let entry = entry?;
@@ -42,18 +67,19 @@ pub fn discover() -> Result<(String, PathBuf)> {
             continue;
         };
         let attr = |key: &str| fs::read_to_string(usb.join(key)).unwrap_or_default();
-        if attr("idVendor").trim() == "3151"
-            && attr("idProduct").trim() == "5030"
-            && attr("product").trim() == "Skyloong Gaming Keyboard"
-            && fs::read_to_string(interface.join("bInterfaceNumber"))?.trim() == "02"
-            && fs::read(dev.join("report_descriptor"))? == DESC
+        if attr("idVendor").trim() == want.vendor
+            && attr("idProduct").trim() == want.id
+            && attr("product").trim() == want.product
+            && fs::read_to_string(interface.join("bInterfaceNumber"))?.trim() == want.interface
+            && fs::read(dev.join("report_descriptor"))? == want.descriptor
         {
             matches.push((format!("/dev/{}", entry.file_name().to_string_lossy()), dev));
         }
     }
     if matches.len() != 1 {
         return Err(io::Error::other(format!(
-            "Expected one GK68 candidate, got {}",
+            "Expected one {} candidate, got {}",
+            want.name,
             matches.len()
         )));
     }
