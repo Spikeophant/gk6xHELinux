@@ -190,6 +190,17 @@ checks the settings, the main keys and both Fn maps. If anything else changed,
 it undoes itself. `polling` and `wasd-swap on` also ask you to type a phrase. OS detection is missing because the keyboard
 ignored it.
 
+## Test macro storage
+
+```fish
+target/debug/gk68 macro-test --write
+```
+
+Macros cannot be made here yet. This stores one tap of F24 in an unused slot
+that no key plays, checks every slot, erases it, and compares everything a
+snapshot covers. It takes about a minute. If the keyboard clears the end of the
+slot, up to 32 bytes there may stay cleared, and the test says so.
+
 ## Set all keys to mechanical
 
 For boards with mechanical switches. Close other configurators first.

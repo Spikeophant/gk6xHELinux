@@ -430,7 +430,7 @@ pub fn option_restore(
 }
 
 /// Everything a snapshot covers, without the one byte that drifts by itself.
-fn everything(dev: &mut impl Port) -> Result<Value> {
+pub(crate) fn everything(dev: &mut impl Port) -> Result<Value> {
     let mut all = capture(|h| {
         let mut page = dev.query(h)?;
         if h == [0xe5, 251, 1, 1, 0] {

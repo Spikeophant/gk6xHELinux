@@ -33,6 +33,9 @@ with evidence, distinguishing vendor code from actual wired observations.
   switch type. switch-set is retired in favor of switch-all.
   03, 09 and 11 change one option at a time and passed option-test live on
   2026-12-24. 17 (OS detection) was ignored by the board and is never sent.
+  The board has 32 macro slots, not 50. Never write slot 32 or up, it is
+  picture storage. 0b so far only writes and erases the macro-test tap in an unused slot. Slots
+  that already hold data are not ours to overwrite without asking the owner.
 - Approved exception, 2026-12-24: rgb-paint may replace the saved color of all
   effects, though only the one showing can be backed up. It must ask first.
 - Match the exact USB interface and feature descriptor. Confirm identity before

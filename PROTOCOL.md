@@ -102,6 +102,7 @@ page ordering, calibration accuracy or restorability.
 ### Macros
 
 The entry class caps IDs at 49 and v4 allocates indices below maxMacro=50.
+Only 0 to 31 are macros on this board, see Macro setter below.
 The configurator reads referenced macros. The backup queries all 50 IDs
 to cover unassigned data. It mirrors getMacro and its helper st, stopping
 after any page containing four consecutive zero bytes or after page 3.
@@ -270,6 +271,23 @@ multicolor cycle (byte 4). No palette field is known.
 seven requests carrying frame index, page, 01, frame count and LE16 delay
 before 56 color bytes. It pairs with mode 25, which the vendor does not offer
 for model 2967. 0f is the live color stream described below.
+
+### Macro setter
+
+Vendor code only until macro-test has run. 0b slot page 56 last, checksum in
+byte 7, then 56 data bytes. The data is the LE16 repeat count and the events
+described above. An assignment is 09 mode slot 00, with mode 0 to repeat that
+many times, 1 to toggle and 2 to play while held. v4 sends only pages with
+nonzero data, and up to five of them, which is 280 bytes for a slot that reads
+back as 256. This program sends at most four.
+
+The board has 32 slots, not the vendor's 50. On 2026-12-24 macro reads of 35
+returned the first 256 bytes of picture 4, and 32 the first 256 of picture 0.
+35 had changed when the theme was first stored. So 32 and up show picture
+storage. A write to 47 was ignored: it still read back as something other than
+the macro sent, and a full capture was unchanged. Slot 0 holds eight key events
+the owner did not record, probably from the factory, slot 1 is zero-filled, and 2
+to 31 are FF-filled.
 
 ### Option setters
 

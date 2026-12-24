@@ -4,6 +4,7 @@
 use crate::decode::lights;
 use crate::keymap::{FnFrame, KeyFrame};
 use crate::live_debounce::DebounceFrame;
+use crate::live_macro::MacroFrame;
 use crate::live_options::OptionFrame;
 use crate::live_switch::SwitchFrame;
 use crate::rgb::{Changes, Frame, Lights, Mode, Paint, apply, current};
@@ -33,6 +34,9 @@ pub trait Port {
     }
     fn write_fn(&mut self, _: &FnFrame) -> Result<()> {
         Err(Error::other("This port does not write Fn combos"))
+    }
+    fn write_macro(&mut self, _: &MacroFrame) -> Result<()> {
+        Err(Error::other("This port does not write macros"))
     }
     fn write_option(&mut self, _: &OptionFrame) -> Result<()> {
         Err(Error::other("This port does not write options"))
