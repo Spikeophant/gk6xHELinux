@@ -242,10 +242,11 @@ Avoid repeated writes such as animation until that is understood.
 The same driver defines 01 as reset and ac as flash chip erase. The base
 class defines 30 as OLED bootloader entry. Never send these.
 
-### Custom picture write (vendor code only, not yet observed)
+### Custom picture write
 
-Source: _setLightPic and setLightPic in the v4 common driver. Seven requests,
-each with the byte 7 checksum and no reply:
+Source: _setLightPic and setLightPic in the v4 common driver. On 2026-12-23
+the owner ran theme-set with the CyberPastel theme and reported that it works on
+the keyboard. Seven requests, each with the byte 7 checksum and no reply:
 
 0c slot ff page length last 00 checksum, then 56 data bytes.
 
@@ -259,6 +260,16 @@ behind, and whether each request reaches flash, are unknown.
 
 Slots 0–89 are 15 columns of 6 rows, slot = column * 6 + row. In the captures
 all five pictures are unchanged by the RGB tests. Slot 4 is all black.
+
+### Animation paths (vendor code only, never sent)
+
+Built-in effects such as raindrop take one custom color or the firmware's own
+multicolor cycle (byte 4). No palette field is known.
+
+12 is setUserGif in the v4 common driver: a start request, then frames of
+seven requests carrying frame index, page, 01, frame count and LE16 delay
+before 56 color bytes. It pairs with mode 25, which the vendor does not offer
+for model 2967. 0f is the live color stream described below.
 
 ### Vendor action names
 
