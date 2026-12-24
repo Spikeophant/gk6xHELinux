@@ -324,6 +324,21 @@ byte-identical to the request, so off and unsupported cannot be told apart.
 14 and 0f have never been sent. They show that the firmware family has host-driven lighting
 state outside our captures.
 
+### Key assignment writes (vendor code only, never sent)
+
+- One key: 0a layer slot 00 00 01 bank, byte 7 checksum, four assignment bytes
+  at 8 to 11 (setKeyConfigSimple). The caller can clear byte 5. Its meaning is
+  not named.
+- Whole layer: 0a layer ff page length last bank, byte 7 checksum, 56 bytes per
+  page (_setKeyConfig).
+- One Fn key: 10 os profile slot, byte 7 checksum, assignment at 8 to 11.
+
+Assignments use the same four bytes as the 8a and 90 reads. In the after-replug
+capture all four layers hold the same 74 entries, equal to the vendor default,
+and layer 0 is active according to a provisional profile read. The one-key form
+of 65 had an unexpected side effect on other slots, so the first 0a write should
+go to an unused layer and be followed by a check of all layers and both Fn maps.
+
 ### Switch stability
 
 All 68 keys hold actuation 200 and release 280, 2.0 and 2.8 mm. The v4 bundle
@@ -404,8 +419,10 @@ At the original 0.99% rate about 8.6 were expected, and 1 or fewer would happen
 by chance under 1% of the time. Against type 7 with debounce 5 alone the
 evidence is weaker, about 9%. Debounce 10 with type 0 was not tested, so whether
 type 7 matters is open. One bounce of 1.1 ms still got through, so this is not a
-plain 10 ms filter. Presses were just under the 950 aimed for. Whether either
-setting survives a replug is untested.
+plain 10 ms filter. Presses were just under the 950 aimed for. Both
+settings survived a USB replug: a snapshot 14 seconds after reconnecting differs
+only in the drifting top_deadzone slot 126. The board has a battery, so this
+does not show that they survive a full power loss.
 
 With I at 7 and the rest at 255, a 90 second run of mostly I taps gave 363
 presses, about 137 of them I, with no double on I and one on A, 0.8 ms. There

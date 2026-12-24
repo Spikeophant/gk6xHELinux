@@ -84,6 +84,10 @@ may ignore it. Measure with `chatter` before and after. The unit is not
 confirmed. A value of 0 cannot be told from an echoed request, so it is always
 shown as provisional.
 
+On the one board tested, `switch-all mechanical` with `debounce-set 10` cut
+double presses from 18 in 1,814 to 1 in 865. Debounce 5 made no clear
+difference.
+
 ## Set all keys to mechanical
 
 For boards with mechanical switches. Close other configurators first.
