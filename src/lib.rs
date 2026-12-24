@@ -10,6 +10,7 @@ pub mod live_debounce;
 pub mod live_keymap;
 pub mod live_macro;
 pub mod live_options;
+pub mod live_profile;
 pub mod live_switch;
 pub mod live_theme;
 pub mod rgb;
@@ -161,6 +162,10 @@ impl live::Port for Device {
     }
 
     fn write_macro(&mut self, frame: &live_macro::MacroFrame) -> Result<()> {
+        self.send(frame.bytes())
+    }
+
+    fn write_profile(&mut self, frame: &live_profile::ProfileFrame) -> Result<()> {
         self.send(frame.bytes())
     }
 

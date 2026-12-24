@@ -288,9 +288,17 @@ storage. A write to 47 was ignored: it still read back as something other than
 the macro sent, and a full capture was unchanged. A write to slot 3, with no key
 playing it, was ignored too. The bytes match what the vendor's own encoder
 produces. The order does not: for one key, v4 sends the assignment and then the
-macro. macro-test now does the same on an empty Mac Fn combo. Whether that is the reason is not known yet. Slot 0 holds eight key events
+macro. macro-test now does the same on an empty Mac Fn combo. That was ignored too on
+2026-12-24, so the order was not the reason, at least for a combo in the map
+not in use. A macro on an active key was not tried. The setter may not work on
+this firmware, and macros are parked. Slot 0 holds eight key events
 the owner did not record, probably from the factory, slot 1 is zero-filled, and 2
 to 31 are FF-filled.
+
+### Profile setter
+
+Vendor code only until profile-test has run. 04 profile, checksum in byte 7, and
+a 200 ms wait. The profile number is also the layer number of 8a and 0a.
 
 ### Option setters
 

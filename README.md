@@ -112,10 +112,13 @@ target/debug/gk68 key-test --write
 target/debug/gk68 fn-test --write
 target/debug/gk68 option-test --write
 target/debug/gk68 macro-test --write
+target/debug/gk68 profile-test --write
 target/debug/gk68 rgb-test backups/rgb-original.json --write
 ```
 
-`option-test` checks the four option setters. `macro-test` uses an unused
+`profile-test` switches to profile 2 and back. If it is interrupted, run
+`profile-home` to return to profile 1. `option-test` checks the four option
+setters. `macro-test` uses an unused
 macro slot and one test key in the Mac Fn map. `rgb-test` requires lighting to be on; do not loop it. For a
 one-key theme or RGB effect sweep, `rgb-paint cyberpastel --write` changes the
 saved color for all color-capable effects. It can back up only the currently
@@ -126,7 +129,8 @@ retired; use `switch-all`.
 
 - No flash, bootloader, reset, erase, pairing, calibration, unknown-opcode
   probing, or replay of vendor-app initialization.
-- Macro slots 0–31 are available; slots 32 and above are picture storage.
+- No macros. The keyboard ignored every one the test tried to store.
+- Macro slots end at 31; slots 32 and above are picture storage.
   Existing macro data is not overwritten by the test.
 - Recovery is incomplete for some settings. The CLI flags provisional reads;
   never treat a successful read as proof that the board supports restoration.

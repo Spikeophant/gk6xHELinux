@@ -1,7 +1,7 @@
 //! Command line. The work is in the library.
 use gk68::snapshot::capture;
 use gk68::{Device, Result, backup_path, discover, dynamic_light, hex, identity, load, save};
-use gk68::{chatter, decode, diff, keymap, live, live_debounce, live_keymap, live_macro, live_options, live_switch, live_theme, rgb, snapshot, theme};
+use gk68::{chatter, decode, diff, keymap, live, live_debounce, live_keymap, live_macro, live_options, live_profile, live_switch, live_theme, rgb, snapshot, theme};
 use serde_json::Value;
 use std::ffi::c_int;
 use std::fs;
@@ -286,6 +286,21 @@ fn main() -> Result<()> {
             live_macro::macro_test(&mut dev, keep, std::thread::sleep, &mut io::stdout())?;
             println!("Macro write test passed.");
         }
+        [cmd, flag] if cmd == "profile-test" && flag == "--write" => {
+            let path = backup_path("profile-test")?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Saved the current settings in {path}");
+                Ok(())
+            };
+            live_profile::profile_test(&mut dev, keep, std::thread::sleep, &mut io::stdout())?;
+            println!("Profile test passed. Profile 1 is back and everything is as it was.");
+        }
+        [cmd] if cmd == "profile-home" => {
+            let mut dev = Device::open(&discover()?)?;
+            live_profile::profile_home(&mut dev, std::thread::sleep, &mut io::stdout())?;
+        }
         [cmd, name, value] if cmd == "option-set" => {
             let change = live_options::Change::parse(name, value)?;
             if !io::stdin().is_terminal() {
@@ -359,7 +374,7 @@ fn main() -> Result<()> {
                  | rgb-paint cyberpastel|dazzle --write | theme FILE [--slot 0-4] \
                  | theme-set FILE [--brightness 1-4] | theme-restore SAVED_FILE \
                  | debounce-set 0-10 | debounce-restore FILE \
-                 | macro-test --write | option-test --write | option-set NAME VALUE | option-restore FILE \
+                 | profile-test --write | profile-home | macro-test --write | option-test --write | option-set NAME VALUE | option-restore FILE \
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
                  | keymap FILE [--layer 0-3] KEY=ACTION... | key-test --write \
