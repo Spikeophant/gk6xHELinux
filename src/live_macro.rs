@@ -2,9 +2,9 @@
 //! Slot contents may be private. Messages name slots, never what is in them.
 use crate::keymap::actions;
 use crate::live::Port;
-use crate::live_keymap::STUCK;
+use crate::live_keymap::{STUCK, assign_macro, macro_spot, preflight, put_key_back};
 use crate::live_options::everything;
-use crate::{Page, Result, hex, identity, packet};
+use crate::{Page, Result, hex, packet};
 use serde_json::{Value, json};
 use std::io::{Error, Write};
 use std::time::Duration;
@@ -190,36 +190,21 @@ fn send(dev: &mut impl Port, frames: &[MacroFrame], pause: &impl Fn(Duration)) -
     Ok(())
 }
 
-/// One tap of F24 goes to an unused slot that no key plays, and is erased.
-/// The slots next to it are unused too, so a write that is longer than expected
-/// cannot reach anything. The vendor fills slots from the lowest, and so does this.
-pub fn macro_test(
+/// Stores the macro, checks it, and erases it whatever happened. The second
+/// result is how many bytes at the end of the slot did not go blank again.
+fn store_and_erase(
     dev: &mut impl Port,
-    save: impl FnOnce(&Value) -> Result<()>,
-    pause: impl Fn(Duration),
+    slot: u8,
+    before: &Slots,
+    what: &Macro,
+    pause: &impl Fn(Duration),
     out: &mut impl Write,
-) -> Result<()> {
-    const F24: u8 = 115;
-    let id = identity(dev.query([0x8f, 0, 0, 0, 0])?)?;
-    let _ = writeln!(out, "Reading everything first. This takes about 25 seconds.");
-    let all = everything(dev)?;
-    let before = read_slots(dev)?;
-    if read_slots(dev)? != before {
-        return Err(Error::other("Macro reads disagree. Nothing was written"));
-    }
-    let slot = (1..SLOTS - 1)
-        .find(|&n| (n - 1..=n + 1).all(|n| unused(&before, n)) && !on_a_key(&all, n))
-        .ok_or_else(|| Error::other("No unused macro slot. Nothing was written"))?;
-    let tap = [true, false].map(|down| Step { key: F24, down, wait: 10 });
-    let frames = MacroFrame::store(slot, &Macro::new(1, &tap)?)?;
-    let blanks = (MacroFrame::blank(slot, 1)?, MacroFrame::blank(slot, PAGES)?);
-    let sent = frames[0].bytes()[8..].to_vec();
-    save(&json!({"kind": "macro_test_original", "identity": id, "slot": slot,
-        "data": hex(&before[usize::from(slot)])}))?;
-
-    let _ = writeln!(out, "Writing    one F24 tap to unused slot {slot}, which no key plays");
-    let written = send(dev, &frames, &pause).and_then(|()| read_slots(dev)).and_then(|got| {
-        others_changed(&got, &before, slot)?;
+) -> Result<(Result<()>, usize)> {
+    let frames = MacroFrame::store(slot, what)?;
+    let blanks = [MacroFrame::blank(slot, 1)?, MacroFrame::blank(slot, PAGES)?];
+    let sent = &frames[0].bytes()[8..];
+    let written = send(dev, &frames, pause).and_then(|()| read_slots(dev)).and_then(|got| {
+        others_changed(&got, before, slot)?;
         let data = &got[usize::from(slot)];
         if data[..PAGE] != sent[..] {
             // Only the test's own tap can be here, so it is safe to show.
@@ -239,33 +224,71 @@ pub fn macro_test(
         let _ = writeln!(out, "Verified   the macro is stored. The rest of the slot was {rest}");
         Ok(())
     });
-
-    let _ = writeln!(out, "Erasing    slot {slot}");
-    let mut left = 0;
     // One page is enough if the rest was never touched.
-    let erased = [blanks.0, blanks.1].iter().try_fold(false, |clean, frames| {
-        if clean {
-            return Ok(true);
-        }
-        send(dev, frames, &pause)?;
+    let mut left = SLOT_BYTES;
+    for frames in &blanks {
+        send(dev, frames, pause)?;
         let got = read_slots(dev)?;
-        others_changed(&got, &before, slot)?;
+        others_changed(&got, before, slot)?;
         left = got[usize::from(slot)].iter().filter(|&&b| b != BLANK).count();
-        Ok::<_, Error>(left == 0)
-    });
-    // A slot is longer than the pages sent, so its tail may stay cleared.
-    let tail = SLOT_BYTES - PAGES * PAGE;
-    let undo = erased.and_then(|clean| match left {
-        _ if clean => Ok(()),
-        n if n <= tail => Ok(()),
-        n => Err(Error::other(format!("{n} bytes of the slot are not blank"))),
-    });
-    if let Err(e) = undo {
-        let first = written.map_or_else(|e| format!(" The write failed first: {e}."), |()| String::new());
-        return Err(Error::other(format!(
-            "{STUCK} for macro slot {slot}: {e}.{first} No key plays this slot"
-        )));
+        if left == 0 {
+            break;
+        }
     }
+    // A slot is longer than the pages sent, so its tail may stay cleared.
+    if left > SLOT_BYTES - PAGES * PAGE {
+        return Err(Error::other(format!("{left} bytes of the slot are not blank")));
+    }
+    Ok((written, left))
+}
+
+/// One tap of F24 goes to an unused slot and is erased. As in the vendor's
+/// app, a key gets the macro first. Here that is an empty Mac Fn combo.
+/// The slots next to it are unused too, so a write that is longer than expected
+/// cannot reach anything. The vendor fills slots from the lowest, and so does this.
+pub fn macro_test(
+    dev: &mut impl Port,
+    save: impl FnOnce(&Value) -> Result<()>,
+    pause: impl Fn(Duration),
+    out: &mut impl Write,
+) -> Result<()> {
+    const F24: u8 = 115;
+    let _ = writeln!(out, "Reading everything first. This takes about 35 seconds.");
+    let (id, maps) = preflight(dev, out)?;
+    let spot = macro_spot(&maps)?;
+    let all = everything(dev)?;
+    let before = read_slots(dev)?;
+    if read_slots(dev)? != before {
+        return Err(Error::other("Macro reads disagree. Nothing was written"));
+    }
+    let slot = (1..SLOTS - 1)
+        .find(|&n| (n - 1..=n + 1).all(|n| unused(&before, n)) && !on_a_key(&all, n))
+        .ok_or_else(|| Error::other("No unused macro slot. Nothing was written"))?;
+    let tap = [true, false].map(|down| Step { key: F24, down, wait: 10 });
+    let tap = Macro::new(1, &tap)?;
+    save(&json!({"kind": "macro_test_original", "identity": id, "slot": slot,
+        "data": hex(&before[usize::from(slot)])}))?;
+
+    const KEY: &str = "Fn+A in the Mac map";
+    let _ = writeln!(out, "Writing    slot {slot} on {KEY}, then one F24 tap in the slot");
+    let assigned = assign_macro(dev, spot, slot, &maps, &pause);
+    let stored = match assigned {
+        Ok(()) => store_and_erase(dev, slot, &before, &tap, &pause, out),
+        Err(e) => Ok((Err(e), 0)),
+    };
+    // The key goes back whatever happened to the slot.
+    if let Err(e) = put_key_back(dev, spot, &maps, &pause) {
+        let first = match &stored {
+            Ok((Ok(()), _)) => String::new(),
+            Ok((Err(e), _)) => format!(" Before that: {e}."),
+            Err(e) => format!(" Slot {slot}: {e}."),
+        };
+        return Err(Error::other(format!("{STUCK} for {KEY}: {e}.{first}")));
+    }
+    let (written, left) = stored.map_err(|e| {
+        Error::other(format!("{STUCK} for macro slot {slot}: {e}. No key plays this slot"))
+    })?;
+    let _ = writeln!(out, "Undone     slot {slot} and {KEY}");
     if left > 0 {
         let _ = writeln!(out, "Note       {left} bytes at the end of the slot did not go back to blank");
     }
@@ -280,12 +303,14 @@ pub fn macro_test(
     if !differ.is_empty() {
         return Err(Error::other(format!("CHANGED BY THE TEST: {}", differ.join(", "))));
     }
-    written.map_err(|e| Error::other(format!("Write not verified: {e}. The slot is erased again")))
+    written.map_err(|e| Error::other(format!("No macro was stored, and all is undone: {e}")))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keymap::{FnFrame, KeyFrame};
+    use crate::layout::MAC;
     use crate::live_debounce::DebounceFrame;
     use crate::live_switch::SwitchFrame;
     use crate::rgb::Frame;
@@ -295,6 +320,10 @@ mod tests {
     #[derive(Clone)]
     struct Sim {
         slots: Slots,
+        /// The Mac Fn map. A macro is ignored unless a key here plays its slot.
+        combos: Vec<u8>,
+        key_writes: usize,
+        keys_ignored: Vec<usize>,
         writes: Vec<[u8; 64]>,
         reads: usize,
         /// What a write does to the pages it does not mention.
@@ -321,6 +350,9 @@ mod tests {
         }
         Sim {
             slots,
+            combos: MAC.iter().flat_map(|v| v.to_be_bytes()).collect(),
+            key_writes: 0,
+            keys_ignored: vec![],
             writes: vec![],
             reads: 0,
             clears: None,
@@ -342,6 +374,11 @@ mod tests {
             match h[0] {
                 0x8f if self.wrong_model => out[1] = 0x98,
                 0x83 => out[2] = self.rate,
+                0x84 => (),
+                0x90 if h[1] == 1 => {
+                    let at = usize::from(h[4]) * 64;
+                    out.copy_from_slice(&self.combos[at..at + 64]);
+                }
                 0x8a | 0x90 => {
                     out[10..15].copy_from_slice(&h);
                     if let (Some(slot), [0x8a, 0, _, 0, 0]) = (self.used, h) {
@@ -365,7 +402,8 @@ mod tests {
             assert_eq!(b[..8].iter().fold(0u8, |a, &x| a.wrapping_add(x)), 255);
             self.writes.push(b);
             let n = self.writes.len();
-            if self.ignored.contains(&n) {
+            let wanted = [9, 0, b[1], 0];
+            if self.ignored.contains(&n) || !self.combos.chunks(4).any(|key| key == wanted) {
                 return Ok(());
             }
             let (slot, at) = (usize::from(b[1]), usize::from(b[2]) * PAGE);
@@ -381,6 +419,18 @@ mod tests {
             }
             if self.hidden {
                 self.rate = 1;
+            }
+            Ok(())
+        }
+        fn write_key(&mut self, _: &KeyFrame) -> Result<()> {
+            panic!("layers are not for testing")
+        }
+        fn write_fn(&mut self, frame: &FnFrame) -> Result<()> {
+            let b = frame.bytes();
+            assert_eq!(b[..4], [0x10, 1, 0, 9], "only Fn+A for Mac");
+            self.key_writes += 1;
+            if !self.keys_ignored.contains(&self.key_writes) {
+                self.combos[36..40].copy_from_slice(&b[8..12]);
             }
             Ok(())
         }
@@ -425,6 +475,15 @@ mod tests {
     }
 
     #[test]
+    fn macros_go_only_on_empty_mac_combos() {
+        assert_eq!(FnFrame::play(1, 9, 5).unwrap().bytes()[8..12], [9, 0, 5, 0]);
+        assert!(FnFrame::play(1, 9, SLOTS).is_err() && FnFrame::play(0, 9, 5).is_err()
+            && FnFrame::play(1, 82, 5).is_err());
+        // Ordinary key writes still refuse macros.
+        assert!(KeyFrame::new(3, 3, 0x0900_0500).is_err() && FnFrame::new(1, 9, 0x0900_0500).is_err());
+    }
+
+    #[test]
     fn long_macros_keep_their_end_mark_and_stay_inside_the_slot() {
         let taps = |n: usize| -> Vec<Step> {
             (0..n * 2).map(|i| step(4, i % 2 == 0, 5)).collect()
@@ -464,6 +523,7 @@ mod tests {
         result.unwrap();
         assert!(dev.slots == sim().slots && out.contains("slot was kept"));
         assert_eq!((saved.unwrap()["slot"].as_u64(), dev.writes.len()), (Some(7), 2));
+        assert!(dev.combos == sim().combos && dev.key_writes == 2);
         assert!(dev.writes.iter().all(|w| w[1] == 7));
 
         // A slot some key plays is passed over, and so are neighbors of data.
@@ -495,10 +555,20 @@ mod tests {
 
     #[test]
     fn test_problems_are_reported() {
-        let mut dev = Sim { ignored: vec![1], ..sim() };
+        let mut dev = Sim { ignored: (1..99).collect(), ..sim() };
         let error = test(&mut dev).0.unwrap_err().to_string();
-        assert!(error.contains("still blank") && error.contains("erased again"));
-        assert!(dev.slots == sim().slots);
+        assert!(error.contains("still blank") && error.contains("all is undone"));
+        assert!(dev.slots == sim().slots && dev.combos == sim().combos);
+
+        // The key never takes the macro, so none is sent.
+        let mut dev = Sim { keys_ignored: vec![1], ..sim() };
+        assert!(test(&mut dev).0.unwrap_err().to_string().contains("did not take"));
+        assert!(dev.writes.is_empty() && dev.combos == sim().combos);
+
+        // The key does not come back.
+        let mut dev = Sim { keys_ignored: vec![2, 3], ..sim() };
+        let error = test(&mut dev).0.unwrap_err().to_string();
+        assert!(error.contains(STUCK) && error.contains("Fn+A") && dev.key_writes == 3, "{error}");
 
         let mut dev = Sim { garbles: true, ..sim() };
         let error = test(&mut dev).0.unwrap_err().to_string();
@@ -507,6 +577,7 @@ mod tests {
         let mut dev = Sim { ignored: (2..9).collect(), ..sim() };
         let error = test(&mut dev).0.unwrap_err().to_string();
         assert!(error.contains(STUCK) && error.contains("No key plays"), "{error}");
+        assert!(dev.combos == sim().combos, "the key is back all the same");
 
         let mut dev = Sim { spills: Some(1), ..sim() };
         let error = test(&mut dev).0.unwrap_err().to_string();
@@ -520,9 +591,11 @@ mod tests {
     fn test_refuses_before_any_write() {
         let mut full = sim();
         full.slots.iter_mut().step_by(2).for_each(|slot| slot[200] = 1);
-        for mut dev in [Sim { wrong_model: true, ..sim() }, Sim { unstable: true, ..sim() }, full] {
+        let mut taken = sim();
+        taken.combos[9 * 4 + 2] = 4;
+        for mut dev in [Sim { wrong_model: true, ..sim() }, Sim { unstable: true, ..sim() }, full, taken] {
             let (result, _, saved) = test(&mut dev);
-            assert!(result.is_err() && saved.is_none() && dev.writes.is_empty());
+            assert!(result.is_err() && saved.is_none() && dev.writes.is_empty() && dev.key_writes == 0);
         }
         let error = test(&mut Sim { unstable: true, ..sim() }).0.unwrap_err().to_string();
         assert!(error.contains("Macro reads disagree"), "{error}");

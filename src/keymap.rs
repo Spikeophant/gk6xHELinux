@@ -170,6 +170,14 @@ pub fn phrase(changed: &[usize]) -> Result<&'static str> {
     })
 }
 
+/// The assignment that plays a macro slot once.
+pub fn play(slot: u8) -> Result<u32> {
+    if slot >= crate::live_macro::SLOTS {
+        return Err(Error::other("No such macro slot"));
+    }
+    Ok(0x0900_0000 | u32::from(slot) << 8)
+}
+
 /// A one-key 0a request. The private field makes `new` the only source.
 pub struct KeyFrame([u8; 64]);
 
@@ -181,11 +189,15 @@ impl KeyFrame {
         if !is_target(i) || !actions().any(|v| v == value) {
             return Err(Error::other("Key or action not allowed"));
         }
+        Ok(Self::build(layer, i, value))
+    }
+
+    fn build(layer: u8, i: usize, value: u32) -> Self {
         let mut out: Page = [0; 64];
         out[..6].copy_from_slice(&[0x0a, layer, i as u8, 0, 0, 1]);
         out[7] = !out[..7].iter().fold(0u8, |sum, &b| sum.wrapping_add(b));
         out[8..12].copy_from_slice(&value.to_be_bytes());
-        Ok(Self(out))
+        Self(out)
     }
 
     pub fn bytes(&self) -> &[u8; 64] {
@@ -207,12 +219,24 @@ impl FnFrame {
         if !is_target(i) || (value != factory[i] && !fn_actions().any(|v| v == value)) {
             return Err(Error::other("Fn combo or action not allowed"));
         }
+        Ok(Self::build(os, i, value))
+    }
+
+    /// Plays a macro slot once. For macro-test, on empty combos for Mac only.
+    pub fn play(os: u8, i: usize, slot: u8) -> Result<Self> {
+        if os != FN_MAC || !is_target(i) || MAC[i] != 0 {
+            return Err(Error::other("Macros go on empty Mac combos only for now"));
+        }
+        Ok(Self::build(os, i, play(slot)?))
+    }
+
+    fn build(os: u8, i: usize, value: u32) -> Self {
         let mut out: Page = [0; 64];
         // Byte 2 is the profile. Reads of these maps use 0 as well.
         out[..4].copy_from_slice(&[0x10, os, 0, i as u8]);
         out[7] = !out[..7].iter().fold(0u8, |sum, &b| sum.wrapping_add(b));
         out[8..12].copy_from_slice(&value.to_be_bytes());
-        Ok(Self(out))
+        Self(out)
     }
 
     pub fn bytes(&self) -> &[u8; 64] {

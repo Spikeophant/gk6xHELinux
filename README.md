@@ -116,7 +116,7 @@ target/debug/gk68 rgb-test backups/rgb-original.json --write
 ```
 
 `option-test` checks the four option setters. `macro-test` uses an unused
-macro slot. `rgb-test` requires lighting to be on; do not loop it. For a
+macro slot and one test key in the Mac Fn map. `rgb-test` requires lighting to be on; do not loop it. For a
 one-key theme or RGB effect sweep, `rgb-paint cyberpastel --write` changes the
 saved color for all color-capable effects. It can back up only the currently
 shown effect, so ask the owner before using it. The `switch-set` command is

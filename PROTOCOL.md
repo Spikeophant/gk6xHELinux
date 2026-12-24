@@ -285,7 +285,10 @@ The board has 32 slots, not the vendor's 50. On 2026-12-24 macro reads of 35
 returned the first 256 bytes of picture 4, and 32 the first 256 of picture 0.
 35 had changed when the theme was first stored. So 32 and up show picture
 storage. A write to 47 was ignored: it still read back as something other than
-the macro sent, and a full capture was unchanged. Slot 0 holds eight key events
+the macro sent, and a full capture was unchanged. A write to slot 3, with no key
+playing it, was ignored too. The bytes match what the vendor's own encoder
+produces. The order does not: for one key, v4 sends the assignment and then the
+macro. macro-test now does the same on an empty Mac Fn combo. Whether that is the reason is not known yet. Slot 0 holds eight key events
 the owner did not record, probably from the factory, slot 1 is zero-filled, and 2
 to 31 are FF-filled.
 
@@ -395,6 +398,14 @@ capture all four layers hold the same 74 entries, equal to the vendor default,
 and layer 0 is active according to a provisional profile read. The one-key form
 of 65 had an unexpected side effect on other slots, so the first 0a write should
 go to an unused layer and be followed by a check of all layers and both Fn maps.
+
+One-key writes to a layer that is not active are not safe. On 2026-12-24 a
+write and undo of Caps Lock on layer 3, with layer 0 active, also changed slots
+86, 87 and 88 there from the factory 4c, 4b, 4e to 4a, 4d, 4c, which is what
+layer 0 held. It looks like the firmware edits a copy of the active layer and
+stores that. key-test could not show it, because both layers were alike then.
+Layer 3 still holds those three. The Fn maps do not do this: fn-test passed
+with different Windows and Mac maps.
 
 Result on 2026-12-23: key-test set Caps Lock to Esc on layer 3 and back. Both
 writes read back exactly, with no change on any other layer or Fn map. A full

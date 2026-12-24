@@ -11,7 +11,7 @@ use std::io::{Error, Write};
 use std::time::Duration;
 
 /// Every layer and bank, then both Fn maps, 512 bytes each.
-type Maps = Vec<Vec<u8>>;
+pub(crate) type Maps = Vec<Vec<u8>>;
 
 fn matrix_name(n: usize) -> String {
     snapshot::matrix_name(n as u8)
@@ -45,7 +45,7 @@ pub const STUCK: &str = "UNDO NOT VERIFIED";
 type Change = (usize, u32);
 
 #[derive(Clone, Copy)]
-enum Place {
+pub(crate) enum Place {
     Layer(u8),
     Fn(u8),
 }
@@ -80,7 +80,7 @@ fn with(maps: &Maps, place: Place, changes: &[Change]) -> Maps {
 }
 
 /// Identity, active layer and two equal reads of every keymap.
-fn preflight(dev: &mut impl Port, out: &mut impl Write) -> Result<(Value, Maps)> {
+pub(crate) fn preflight(dev: &mut impl Port, out: &mut impl Write) -> Result<(Value, Maps)> {
     let id = identity(dev.query([0x8f, 0, 0, 0, 0])?)?;
     let active = dev.query([0x84, 0, 0, 0, 0])?;
     if active[0] != 0x84 || active[1] != 0 {
@@ -337,6 +337,10 @@ pub fn key_test(
     let (i, new) = (target("Caps Lock")?, action("Esc")?);
     let place = Place::Layer(TEST_LAYER);
     let (id, original) = preflight(dev, out)?;
+    // On 2026-12-24 a write here copied all of layer 0 into layer 3.
+    if original[0] != original[place.index()] {
+        return Err(Error::other("This would copy your keys into layer 3. Nothing was written"));
+    }
     let defaults: Vec<u8> = BASE.iter().flat_map(|v| v.to_be_bytes()).collect();
     if original[place.index()] != defaults {
         return Err(Error::other("Layer 3 is not at its defaults. Nothing was written"));
@@ -360,6 +364,44 @@ pub fn fn_test(
     }
     save(&record(&id, &original))?;
     there_and_back(dev, place, (i, new), &original, pause, "Mac Fn map, Fn+A", out)
+}
+
+/// The empty Mac Fn combo of fn_test. Not a layer: writing one key to a layer
+/// that is not active copies the active one over it.
+pub(crate) fn macro_spot(original: &Maps) -> Result<(Place, usize)> {
+    let (place, i) = (Place::Fn(FN_MAC), target("A")?);
+    if get(&original[place.index()], i) != 0 {
+        return Err(Error::other("Fn+A for Mac is not empty. Nothing was written"));
+    }
+    Ok((place, i))
+}
+
+pub(crate) fn assign_macro(
+    dev: &mut impl Port,
+    (place, i): (Place, usize),
+    slot: u8,
+    original: &Maps,
+    pause: &impl Fn(Duration),
+) -> Result<()> {
+    let expected = with(original, place, &[(i, crate::keymap::play(slot)?)]);
+    match place {
+        Place::Layer(_) => return Err(Error::other("Macros go on Fn combos only for now")),
+        Place::Fn(os) => dev.write_fn(&FnFrame::play(os, i, slot)?)?,
+    }
+    pause(SETTLE);
+    if read_maps(dev)? != expected {
+        return Err(Error::other("the key did not take the macro"));
+    }
+    Ok(())
+}
+
+pub(crate) fn put_key_back(
+    dev: &mut impl Port,
+    (place, i): (Place, usize),
+    original: &Maps,
+    pause: &impl Fn(Duration),
+) -> Result<()> {
+    undo(dev, place, &[(i, get(&original[place.index()], i))], original, pause)
 }
 
 fn there_and_back(
@@ -777,8 +819,14 @@ mod tests {
     fn refuses_before_any_write() {
         let mut edited = sim();
         edited.maps[12][13] = 1;
+        let mut both = edited.clone();
+        both.maps[0] = both.maps[12].clone();
+        let mut remapped = sim();
+        remapped.maps[0][86 * 4 + 2] = 0x4a;
         for mut dev in [
             edited,
+            both,
+            remapped,
             Sim { active: 3, ..sim() },
             Sim { unstable: true, ..sim() },
             Sim { wrong_model: true, ..sim() },
