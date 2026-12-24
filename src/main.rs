@@ -1,9 +1,11 @@
 mod chatter;
 mod decode;
 mod diff;
+mod keymap;
 mod layout;
 mod live;
 mod live_debounce;
+mod live_keymap;
 mod live_switch;
 mod live_theme;
 mod rgb;
@@ -169,6 +171,10 @@ impl live::Port for Device {
     fn write_switch(&mut self, frame: &live_switch::SwitchFrame) -> Result<()> {
         self.send(frame.bytes())
     }
+
+    fn write_key(&mut self, frame: &keymap::KeyFrame) -> Result<()> {
+        self.send(frame.bytes())
+    }
 }
 
 impl Device {
@@ -291,6 +297,20 @@ fn main() -> Result<()> {
         [cmd, path, rest @ ..] if cmd == "rgb" => {
             let text = rgb::preview(&load(path)?, rest)?;
             io::stdout().write_all(text.as_bytes())?;
+        }
+        [cmd, path, rest @ ..] if cmd == "keymap" => {
+            print!("{}", keymap::preview(&load(path)?, rest)?);
+        }
+        [cmd, flag] if cmd == "key-test" && flag == "--write" => {
+            let path = backup_path("keymap")?;
+            let mut dev = Device::open(&discover()?)?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Saved all keymaps in {path}");
+                Ok(())
+            };
+            live_keymap::key_test(&mut dev, keep, std::thread::sleep, &mut io::stdout())?;
+            println!("Key write test passed. All keymaps are as they were.");
         }
         [cmd, path, rest @ ..] if cmd == "theme" && matches!(rest.len(), 0 | 2) => {
             let slot = match rest {
@@ -452,7 +472,8 @@ fn main() -> Result<()> {
                  | theme-set FILE [--brightness 1-4] | theme-restore SAVED_FILE \
                  | debounce-set 0-10 | debounce-restore FILE \
                  | switch-set I mechanical|magnetic | switch-restore FILE \
-                 | switch-all mechanical|magnetic",
+                 | switch-all mechanical|magnetic \
+                 | keymap FILE [--layer 0-3] KEY=ACTION... | key-test --write",
             ));
         }
     }

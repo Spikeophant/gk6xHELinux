@@ -449,4 +449,4 @@ There is no verified read path for dynamic RGB frames or for selecting
 inactive magnetic profiles without changing state. These gaps, unverified
 macro tails, ambiguous settings and lack of a tested restore prevent
 claiming a complete recovery image. All writes except main RGB, picture slot 4,
-debounce and switch types remain disabled.
+debounce, switch types and key-test on layer 3 remain disabled.

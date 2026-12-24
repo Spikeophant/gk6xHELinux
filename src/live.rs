@@ -2,6 +2,7 @@
 //! Restore values come from a fresh read, or from a file saved here from one.
 //! Snapshot files are never accepted.
 use crate::decode::lights;
+use crate::keymap::KeyFrame;
 use crate::live_debounce::DebounceFrame;
 use crate::live_switch::SwitchFrame;
 use crate::rgb::{Changes, Frame, Mode, apply, current};
@@ -25,6 +26,10 @@ pub trait Port {
     fn write_picture(&mut self, frame: &PictureFrame) -> Result<()>;
     fn write_debounce(&mut self, frame: &DebounceFrame) -> Result<()>;
     fn write_switch(&mut self, frame: &SwitchFrame) -> Result<()>;
+    /// Refused unless a port opts in, so test ports need no stub.
+    fn write_key(&mut self, _: &KeyFrame) -> Result<()> {
+        Err(Error::other("This port does not write keys"))
+    }
 }
 
 fn read_rgb(dev: &mut impl Port) -> Result<Page> {

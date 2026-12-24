@@ -2,7 +2,8 @@
 
 The Rust CLI targets the Skyloong GK68 (model 2967, USB version 0x0405).
 It can change the main lighting, custom picture slot 4, the debounce
-value and the stored switch types, nothing else. Build with Rust 2024 (rustc 1.88+)
+value the stored switch types and one key on unused
+layer 3, nothing else. Build with Rust 2024 (rustc 1.88+)
 and Fedora hidapi (`libhidapi-hidraw.so.0`).
 
 ## Inspect a saved snapshot
@@ -87,6 +88,19 @@ shown as provisional.
 On the one board tested, `switch-all mechanical` with `debounce-set 10` cut
 double presses from 18 in 1,814 to 1 in 865. Debounce 5 made no clear
 difference.
+
+## Reprogram keys
+
+Only the preview works on real layers so far. It is offline and sends nothing.
+
+```fish
+target/debug/gk68 keymap backups/after-replug.json caps=esc "knob press=play"
+target/debug/gk68 key-test --write
+```
+
+Actions are plain keys, modifiers, media keys and `none`. Enter and Fn cannot be
+changed. `key-test` checks the write command: it sets Caps Lock to Esc on unused
+layer 3, checks all four layers and both Fn maps, and puts it back.
 
 ## Set all keys to mechanical
 
