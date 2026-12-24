@@ -300,14 +300,17 @@ mode 6 become 7 and the color change from custom ff53f3 to dazzle with stored
 changed. Dazzle with 969696 is also what raindrop and mode 19 held before any
 write from this tool.
 
-The owner later reported that one bracket cycles the reactive effects and the
-other the rest, that the raindrop side (Fn+[) was all orchid (ff53f3), and the
-Fn+] side all rainbow (dazzle). Raindrop came back as ff53f3, confirmed by a
-read. That fits one stored color per group. It does not yet fit the Fn+[
-snapshot above, which left the orchid side. The lighting was also changed from
-the window at 09:08, after that snapshot, so which effects were set to orchid by
-hand is not certain. Which modes belong to which group is not recorded.
-Test: set a color on one reactive effect, then cycle both groups.
+Follow-up the same day: the owner set one reactive effect to a color from the
+window and cycled both groups. Only that effect kept the new color, and
+raindrop came back as ff53f3, which a read confirmed. So each effect remembers
+its own color, not each group. Speed and brightness may be shared or separate,
+not tested. The owner says one bracket cycles the reactive effects and the other
+the rest. Which modes belong to which is not recorded.
+
+Consequences: 87 only returns the effect on display, so the memory of the other
+effects cannot be read or backed up without switching to each one. Writing 07
+with another mode replaces what that effect remembered, and rgb-restore brings
+back only the effect that was showing.
 Long presses are a separate firmware behavior and appear in no
 vendor table found so far.
 

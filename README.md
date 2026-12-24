@@ -114,6 +114,9 @@ change steps back through every change made since the window opened. Your own
 theme files go in `~/.config/gk68/themes`, in the format of
 `themes/cyberpastel.json`.
 
+The keyboard remembers a color for each effect. Undo brings back the effect that
+was showing, but not the color another effect had before you changed it.
+
 ## Reprogram keys
 
 `keymap` is an offline preview. `key-set` changes the keyboard. Close other
