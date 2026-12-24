@@ -724,6 +724,7 @@ dependencies = [
  "gk68",
  "iced",
  "iced_test",
+ "serde_json",
 ]
 
 [[package]]

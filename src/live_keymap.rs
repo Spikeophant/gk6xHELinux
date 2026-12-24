@@ -37,6 +37,9 @@ fn read_maps(dev: &mut impl Port) -> Result<Maps> {
     Ok(all)
 }
 
+/// Starts the part of an error that means the old keys may not be back.
+pub const STUCK: &str = "UNDO NOT VERIFIED";
+
 /// Matrix slot and the four assignment bytes.
 type Change = (usize, u32);
 
@@ -111,7 +114,7 @@ pub fn key_set(
     dev: &mut impl Port,
     wanted: &[Change],
     save: impl FnOnce(&Value) -> Result<()>,
-    confirm: impl FnOnce(&str) -> Result<bool>,
+    confirm: impl FnOnce(&'static str) -> Result<bool>,
     pause: impl Fn(Duration),
     out: &mut impl Write,
 ) -> Result<()> {
@@ -146,7 +149,7 @@ pub fn key_set(
     };
     Err(Error::other(match undo(dev, MAIN_LAYER, &old, &original, &pause) {
         Ok(()) => format!("{problem}. The old keys are back and verified"),
-        Err(e) => format!("{problem}. UNDO NOT VERIFIED: {e}. Run the key-restore line above"),
+        Err(e) => format!("{problem}. {STUCK}: {e}. Restore the saved keys"),
     }))
 }
 
@@ -241,7 +244,7 @@ pub fn key_test(
             "Write not verified: {e}. The original keymaps are back and verified"
         ))),
         (first, Err(e)) => Err(Error::other(format!(
-            "UNDO NOT VERIFIED: {e}. The write itself {}",
+            "{STUCK}: {e}. The write itself {}",
             first.map_or_else(|e| format!("failed: {e}"), |()| "was verified".into())
         ))),
     }

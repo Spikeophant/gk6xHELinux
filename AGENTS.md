@@ -22,7 +22,8 @@ with evidence, distinguishing vendor code from actual wired observations.
 - The owner runs live writes. Agents do not, and may only run reads.
 - Never flash, enter bootloader, reset, erase, pair, calibrate (1c, 1e), probe
   unknown opcodes or replay browser initialization. No raw command console.
-- Write values come from typed arguments, theme files, vendor defaults, or
+- Write values come from typed arguments, choices from the GUI's fixed action
+  list, theme files, vendor defaults, or
   intact files our own commands saved from a live read of this model and
   firmware. Snapshots never supply them.
 - Current limits: 0c writes picture slot 4 only. 0a writes single keys on
@@ -38,7 +39,9 @@ with evidence, distinguishing vendor code from actual wired observations.
 - Review and stage changes. The owner authors commits. The library holds
   everything that touches the keyboard. The CLI and gui/ (iced) are front ends
   that only call its checked functions. Keep raw sending private to it. Use the
-  CyberPastel desktop palette. Test the GUI headless with iced_test.
+  CyberPastel desktop palette. Test the GUI headless with iced_test. GUI writes
+  start only inside an iced Task, so tests cannot reach the keyboard. The
+  process must not exit during a write.
 - Keep decode offline and support both unversioned Python/Rust files and
   schema 2. Keep the capture and validation plans in sync. Never use a
   snapshot to supply hardware command bytes.

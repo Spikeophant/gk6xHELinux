@@ -95,9 +95,15 @@ difference.
 cargo run -p gk68-gui
 ```
 
-Shows the keys and Fn combos the board holds, and lets you plan remaps by
-clicking. It only reads. To apply a plan, run the `key-set` command it gives
-you, then press Read again. Close other configurators first.
+Shows the keys and Fn combos the board holds, and lets you remap keys by
+clicking. Close other configurators first.
+
+Apply to keyboard changes the keyboard, with the same checks as `key-set`
+below. Type the phrase it shows to keep the change. Undo now, closing the
+window, or 60 seconds without the phrase puts the old keys back. Undo last
+change returns to the keys from before the last change made in this window.
+For older ones, use `key-restore`. Do not kill the program or unplug the
+keyboard during a change. Fn combos are view only.
 
 ## Reprogram keys
 
