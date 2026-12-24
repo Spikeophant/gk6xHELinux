@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::io::{Error, ErrorKind, Result};
 
-type Rgb = [u8; 3];
+pub type Rgb = [u8; 3];
 pub type Picture = [u8; 384];
 /// The only slot theme-set and theme-restore may write.
 pub const SLOT: usize = 4;
@@ -24,6 +24,7 @@ fn invalid(msg: impl Into<String>) -> Error {
     Error::new(ErrorKind::InvalidInput, msg.into())
 }
 
+#[derive(Clone, Debug)]
 pub struct Theme {
     name: String,
     /// Screen color per matrix slot. None is a slot without a key.
@@ -96,6 +97,15 @@ impl Theme {
         })
     }
 
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Screen color of a key, if the theme lights it.
+    pub fn color(&self, slot: usize) -> Option<Rgb> {
+        self.keys[slot]
+    }
+
     /// The picture as stored: LED colors by matrix slot, black elsewhere.
     pub fn picture(&self) -> Picture {
         let mut out = [0; 384];
@@ -136,6 +146,15 @@ pub fn slot_frames(picture: &Picture) -> Result<[PictureFrame; 7]> {
         return Err(invalid("Picture uses positions that cannot be written"));
     }
     Ok(frames(SLOT as u8, picture).map(PictureFrame))
+}
+
+/// Lighting flags that show the theme slot.
+pub fn show_args(brightness: Option<&str>) -> Vec<String> {
+    let mut args = vec!["--mode".into(), "picture".into(), "--option".into(), SLOT.to_string()];
+    if let Some(level) = brightness {
+        args.extend(["--brightness".into(), level.into()]);
+    }
+    args
 }
 
 pub fn parse_slot(text: &str) -> Result<u8> {

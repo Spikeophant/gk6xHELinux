@@ -150,11 +150,7 @@ fn main() -> Result<()> {
                 && (rest.is_empty() || (rest.len() == 2 && rest[0] == "--brightness")) =>
         {
             let theme = theme::Theme::parse(&serde_json::from_slice(&fs::read(path)?)?)?;
-            let mut request = ["--mode", "picture", "--option", "4"]
-                .map(String::from)
-                .to_vec();
-            request.extend_from_slice(rest);
-            let changes = rgb::parse(&request)?;
+            let changes = rgb::parse(&theme::show_args(rest.get(1).map(String::as_str)))?;
             let saved = backup_path("theme")?;
             let mut dev = Device::open(&discover()?)?;
             let keep = |v: &Value| {

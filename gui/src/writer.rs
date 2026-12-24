@@ -1,7 +1,10 @@
-//! Runs one key write on its own thread and talks to the window by channel.
+//! Runs one write on its own thread and talks to the window by channel.
 //! The library does the checking, saving and undoing.
-use gk68::live::Port;
+use gk68::live::{Port, read_lights, rgb_restore, rgb_set};
 use gk68::live_keymap::{key_restore, key_set};
+use gk68::live_theme::{theme_restore, theme_set};
+use gk68::rgb::{self, Lights};
+use gk68::theme::{Picture, show_args};
 use gk68::{Device, Result, backup_path, discover, save};
 use iced::futures::Stream;
 use iced::futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -14,11 +17,40 @@ use std::time::Duration;
 /// Seconds to type the phrase before the change is undone.
 pub const SECONDS: u64 = 60;
 
+/// What a change touches, and so which backup can undo it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Keys,
+    Lights,
+    Theme,
+}
+
+/// A backup saved by an earlier order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Backup {
+    pub kind: Kind,
+    pub path: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Order {
-    Set(Vec<(usize, u32)>),
-    /// Path of a backup that an earlier Set saved.
-    Restore(String),
+    Keys(Vec<(usize, u32)>),
+    /// The same flags as rgb-set.
+    Lights(Vec<String>),
+    /// A theme for slot 4 and the brightness to show it at.
+    Theme(Box<Picture>, u8),
+    Restore(Backup),
+}
+
+impl Order {
+    pub fn kind(&self) -> Kind {
+        match self {
+            Order::Keys(_) => Kind::Keys,
+            Order::Lights(_) => Kind::Lights,
+            Order::Theme(..) => Kind::Theme,
+            Order::Restore(backup) => backup.kind,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -28,6 +60,8 @@ pub enum Event {
     /// The change is live. Type this phrase to keep it.
     Ask(&'static str),
     Left(u64),
+    /// The lighting after an order that may have changed it.
+    Lights(Lights),
     Done(std::result::Result<(), String>),
 }
 
@@ -63,33 +97,66 @@ fn wait(events: &UnboundedSender<Event>, answers: &Receiver<bool>, tick: Duratio
 pub fn run<P: Port>(
     open: impl FnOnce() -> Result<P>,
     order: Order,
-    path: impl FnOnce() -> Result<String>,
+    path: impl FnOnce(&str) -> Result<String>,
     events: &UnboundedSender<Event>,
     answers: &Receiver<bool>,
     pause: impl Fn(Duration),
     tick: Duration,
 ) {
     let mut out = LineWriter::new(Lines(events.clone()));
-    let result = (|| match order {
-        Order::Set(changes) => {
-            let path = path()?;
-            let keep = |v: &_| {
-                save(&path, v)?;
-                let _ = events.unbounded_send(Event::Saved(path.clone()));
-                Ok(())
-            };
+    let kind = order.kind();
+    let result = open().and_then(|mut dev| {
+        let result = carry_out(&mut dev, order, path, events, answers, pause, tick, &mut out);
+        // Also after a failure, so the window shows what is really there.
+        if kind != Kind::Keys
+            && let Ok(lights) = read_lights(&mut dev)
+        {
+            let _ = events.unbounded_send(Event::Lights(lights));
+        }
+        result
+    });
+    let _ = events.unbounded_send(Event::Done(result.map_err(|e| e.to_string())));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn carry_out(
+    dev: &mut impl Port,
+    order: Order,
+    path: impl FnOnce(&str) -> Result<String>,
+    events: &UnboundedSender<Event>,
+    answers: &Receiver<bool>,
+    pause: impl Fn(Duration),
+    tick: Duration,
+    out: &mut impl Write,
+) -> Result<()> {
+    let keep = |prefix: &str, v: &_| {
+        let path = path(prefix)?;
+        save(&path, v)?;
+        let _ = events.unbounded_send(Event::Saved(path));
+        Ok(())
+    };
+    match order {
+        Order::Keys(changes) => {
             let confirm = |phrase| {
                 let _ = events.unbounded_send(Event::Ask(phrase));
                 Ok(wait(events, answers, tick))
             };
-            key_set(&mut open()?, &changes, keep, confirm, pause, &mut out)
+            key_set(dev, &changes, |v| keep("keymap", v), confirm, pause, out)
         }
-        Order::Restore(path) => {
+        Order::Lights(args) => rgb_set(dev, &rgb::parse(&args)?, |v| keep("rgb", v), pause, out),
+        Order::Theme(picture, level) => {
+            let show = rgb::parse(&show_args(Some(&level.to_string())))?;
+            theme_set(dev, &picture, &show, |v| keep("theme", v), pause, out)
+        }
+        Order::Restore(Backup { kind, path }) => {
             let file = serde_json::from_slice(&std::fs::read(path)?)?;
-            key_restore(&mut open()?, &file, pause, &mut out)
+            match kind {
+                Kind::Keys => key_restore(dev, &file, pause, out),
+                Kind::Lights => rgb_restore(dev, &file, pause, out),
+                Kind::Theme => theme_restore(dev, &file, pause, out),
+            }
         }
-    })();
-    let _ = events.unbounded_send(Event::Done(result.map_err(|e| e.to_string())));
+    }
 }
 
 static WORKER: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
@@ -99,7 +166,7 @@ pub fn start(order: Order, answers: Receiver<bool>) -> impl Stream<Item = Event>
     let (events, stream) = unbounded();
     let worker = std::thread::spawn(move || {
         let open = || Device::open(&discover()?);
-        let path = || backup_path("keymap");
+        let path = |prefix: &str| backup_path(prefix);
         let tick = Duration::from_secs(1);
         run(open, order, path, &events, &answers, std::thread::sleep, tick);
     });

@@ -19,12 +19,14 @@ const PRESETS: [[u8; 3]; 7] = [
     [255, 0, 255],
 ];
 
+#[derive(Debug, PartialEq)]
 pub struct Mode {
     pub id: u8,
-    name: &'static str,
-    speed: bool,
-    color: bool,
-    options: u8,
+    pub name: &'static str,
+    pub speed: bool,
+    pub color: bool,
+    /// Number of variants. 1 means there is no choice.
+    pub options: u8,
 }
 
 const fn mode(id: u8, name: &'static str, speed: bool, color: bool, options: u8) -> Mode {
@@ -39,7 +41,7 @@ const fn mode(id: u8, name: &'static str, speed: bool, color: bool, options: u8)
 
 /// lightLayout for model 2967. Music (22) and screen color (21) are listed
 /// by the vendor but fed by the host, so they are left out.
-const MODES: [Mode; 20] = [
+pub static MODES: [Mode; 20] = [
     mode(0, "off", false, false, 1),
     mode(1, "steady", false, true, 1),
     mode(2, "breathing", true, true, 1),
@@ -61,6 +63,33 @@ const MODES: [Mode; 20] = [
     mode(18, "meteor", true, true, 1),
     mode(19, "key-release", true, true, 1),
 ];
+
+/// The main lighting as read from the keyboard.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lights {
+    pub values: [u8; 7],
+    pub mode: &'static Mode,
+}
+
+impl Lights {
+    /// 0 to 4, slow to fast, as the flags count it.
+    pub fn speed(&self) -> u8 {
+        4 - self.values[1]
+    }
+    pub fn brightness(&self) -> u8 {
+        self.values[2]
+    }
+    pub fn option(&self) -> u8 {
+        self.values[3] >> 4
+    }
+    pub fn dazzle(&self) -> bool {
+        self.mode.color && self.values[3] & 15 == DAZZLE
+    }
+    /// Whether these flags are valid here and would change anything.
+    pub fn would_change(&self, args: &[String]) -> Result<bool> {
+        Ok(apply(self.values, self.mode, &parse(args)?)? != self.values)
+    }
+}
 
 #[derive(Default)]
 pub struct Changes {

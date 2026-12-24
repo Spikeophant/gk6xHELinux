@@ -5,7 +5,7 @@ use crate::decode::lights;
 use crate::keymap::KeyFrame;
 use crate::live_debounce::DebounceFrame;
 use crate::live_switch::SwitchFrame;
-use crate::rgb::{Changes, Frame, Mode, apply, current};
+use crate::rgb::{Changes, Frame, Lights, Mode, apply, current};
 use crate::theme::PictureFrame;
 use crate::snapshot::{Header, parse_page};
 use crate::{Page, Result, hex, identity, packet};
@@ -72,6 +72,12 @@ pub fn preflight(dev: &mut impl Port) -> Result<(Value, Page)> {
 
 pub fn fields(page: &Page) -> Result<([u8; 7], &'static Mode)> {
     current(page, *page == packet(READ_RGB)?[1..])
+}
+
+/// Read only. Same checks as before a write.
+pub fn read_lights(dev: &mut impl Port) -> Result<Lights> {
+    let (values, mode) = fields(&preflight(dev)?.1)?;
+    Ok(Lights { values, mode })
 }
 
 pub fn record(kind: &str, id: &Value, page: &Page, restore: &Frame) -> Value {

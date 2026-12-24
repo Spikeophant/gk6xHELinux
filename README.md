@@ -100,10 +100,15 @@ clicking. Close other configurators first.
 
 Apply to keyboard changes the keyboard, with the same checks as `key-set`
 below. Type the phrase it shows to keep the change. Undo now, closing the
-window, or 60 seconds without the phrase puts the old keys back. Undo last
-change returns to the keys from before the last change made in this window.
-For older ones, use `key-restore`. Do not kill the program or unplug the
+window, or 60 seconds without the phrase puts the old keys back. For
+changes from an earlier run, use `key-restore`. Do not kill the program or unplug the
 keyboard during a change. Fn combos are view only.
+
+The Lighting tab sets the effect, brightness, speed and color like `rgb-set`,
+and stores per-key themes like `theme-set`. These need no phrase. Undo last
+change steps back through every change made since the window opened. Your own
+theme files go in `~/.config/gk68/themes`, in the format of
+`themes/cyberpastel.json`.
 
 ## Reprogram keys
 
