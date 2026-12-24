@@ -68,7 +68,7 @@ defines getMacro, getMultiMagnetismInfo, getFeatureList, getKBOption and
 the other reads below. Prefer it when the entry bundle differs. The
 [model layout](https://qmk.top/v4/js/23cb8341.js) separates the knob from
 ordinary keys. Slots 93–95 are auxiliary entries without confirmed controls.
-Fn bracket assignments 0d010400 and 0d010500 remain unidentified.
+Fn bracket assignments 0d010400 and 0d010500 each cycle one group of lighting effects.
 
 The JSON envelope adds `schema_version: 2` to `identity` and `reports`.
 Identity retains numeric model_id, usb_version and the raw identity_payload.
@@ -293,9 +293,22 @@ not support them. Entries of interest that are absent from its default maps:
 | 05000300, 08000300 | Report rate loop, profile loop |
 | 0a020000 | Reset. Do not assign |
 
-The default Fn map has 0d010400 on [ and 0d010500 on ]. The table does not
-name them. Both visibly change RGB settings. Which setting each one changes has
-not been recorded. Long presses are a separate firmware behavior and appear in no
+The default Fn map has 0d010400 on [ and 0d010500 on ]. The vendor table does
+not name them. On 2026-12-24 a snapshot before and after one Fn+[ press showed
+mode 6 become 7 and the color change from custom ff53f3 to dazzle with stored
+969696. Speed, brightness and option stayed, and none of the other 95 groups
+changed. Dazzle with 969696 is also what raindrop and mode 19 held before any
+write from this tool.
+
+The owner later reported that one bracket cycles the reactive effects and the
+other the rest, that the raindrop side (Fn+[) was all orchid (ff53f3), and the
+Fn+] side all rainbow (dazzle). Raindrop came back as ff53f3, confirmed by a
+read. That fits one stored color per group. It does not yet fit the Fn+[
+snapshot above, which left the orchid side. The lighting was also changed from
+the window at 09:08, after that snapshot, so which effects were set to orchid by
+hand is not certain. Which modes belong to which group is not recorded.
+Test: set a color on one reactive effect, then cycle both groups.
+Long presses are a separate firmware behavior and appear in no
 vendor table found so far.
 
 ### Dynamic RGB app
@@ -351,10 +364,10 @@ plays and pauses, so slot 92 is the knob press.
 
 Fn result on 2026-12-24: fn-test set Fn+A in the Mac map to Esc and cleared it.
 The owner reported a pass, which means both writes read back exactly with no change
-on any layer or in the Windows map. The owner then remapped
-combos in use and reported that moving the brightness controls works, although
-the printed manual says they cannot be changed. So the firmware takes lighting
-actions (0d02xx00) from the Fn map and does not tie them to fixed keys.
+on any layer or in the Windows map. The owner then changed
+Fn+Up and Fn+Down, brightness by default, to Page Up and Page Down. The printed
+manual says the brightness controls cannot be changed. A snapshot confirms the
+new values. Whether brightness (0d02xx00) works on another key is untested.
 
 ### Switch stability
 

@@ -145,7 +145,8 @@ target/debug/gk68 fn-restore ~/.local/state/gk68/keymap-1234567890123.json
 `fn-set` changes what Fn plus a key does, in the Windows map or with `--mac` in
 the Mac one. KEY is the key's
 factory name, even if you remapped it with `key-set`. Besides the `key-set` actions
-it takes win lock, battery check, power save, brightness, speed and cycle color.
+it takes win lock, battery check, power save, effect groups 1 and 2 (Fn+[ and Fn+]),
+brightness, speed and cycle color.
 Wireless and mode combos can only go back on their own keys. It checks every
 layer and undoes itself on a mismatch. `fn-restore` returns both Fn maps to the
 saved ones.

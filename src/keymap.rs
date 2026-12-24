@@ -23,11 +23,11 @@ pub fn actions() -> impl Iterator<Item = u32> {
     std::iter::once(0).chain(plain.map(|n: u32| n << 8)).chain(media)
 }
 
-/// Win lock, battery check, power save, brightness, speed and cycle color.
+/// Win lock, battery check, power save, effect groups, brightness, speed, cycle color.
 /// All sit in this board's factory Fn maps. Wireless, mode switches and codes
 /// without a known meaning are left out.
-const FN_ONLY: [u32; 8] = [
-    0x0a03_0000, 0x0a08_0000, 0x0a0c_0000, 0x0d02_0100, 0x0d02_0200, 0x0d03_0100, 0x0d03_0200,
+const FN_ONLY: [u32; 10] = [
+    0x0a03_0000, 0x0a08_0000, 0x0a0c_0000, 0x0d01_0400, 0x0d01_0500, 0x0d02_0100, 0x0d02_0200, 0x0d03_0100, 0x0d03_0200,
     0x0d05_0100,
 ];
 
@@ -332,7 +332,7 @@ mod tests {
             (0, 9, 0x0e00_0000),
             (0, 9, 0x0a02_0000),
             (0, 9, 0x0a05_0100),
-            (0, 9, 0x0d01_0400),
+            (0, 9, 0x0d01_0600),
             (0, 81, 0x2900),
             (0, 65, 0x2900),
             (0, 85, 0x2900),

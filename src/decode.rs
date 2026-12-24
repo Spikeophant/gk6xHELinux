@@ -95,6 +95,9 @@ pub fn binding(value: u32) -> String {
         [13, 1, 0, 0] => "Cycle effects",
         [13, 1, 1, 0] => "Next effect",
         [13, 1, 2, 0] => "Previous effect",
+        // Not in the vendor table. Named after what they do on the board.
+        [13, 1, 4, 0] => "Effect group 1",
+        [13, 1, 5, 0] => "Effect group 2",
         [13, 2, 1, 0] => "Brightness +",
         [13, 2, 2, 0] => "Brightness -",
         [13, 3, 1, 0] => "Speed +",
@@ -564,7 +567,8 @@ mod tests {
         assert_eq!(binding(BASE[91]), "Volume up");
         assert_eq!(binding(BASE[92]), "Mute");
         assert_eq!(binding(0x00e3e121), "L Super+L Shift+4");
-        assert_eq!(binding(0x0d010400), "Unknown 0x0d010400");
+        assert_eq!(binding(0x0d010400), "Effect group 1");
+        assert_eq!(binding(0x0d010600), "Unknown 0x0d010600");
         assert!(binding(0x09012a00).contains("Macro #42"));
         assert_eq!(binding(0), "empty");
     }

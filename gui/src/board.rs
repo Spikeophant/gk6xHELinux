@@ -71,6 +71,8 @@ pub fn short(label: &str) -> String {
         "Mac mode" => "Mac".into(),
         "Win lock" => "WLock".into(),
         "Cycle effects" => "FX".into(),
+        "Effect group 1" => "FX 1".into(),
+        "Effect group 2" => "FX 2".into(),
         "Next effect" => "FX+".into(),
         "Previous effect" => "FX-".into(),
         "Brightness +" => "Bri+".into(),
