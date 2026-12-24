@@ -1,26 +1,65 @@
 # GK68 wired inspection
 
-Build with Rust 2024 and Fedora hidapi (libhidapi-hidraw.so.0).
-The Python 3 reference uses ctypes with the same library. Close qmk.top first.
+The Rust CLI targets the Skyloong GK68 (model 2967, USB version 0x0405).
+It contains no configuration setters. Build with Rust 2024 (rustc 1.88+)
+and Fedora hidapi (`libhidapi-hidraw.so.0`).
+
+## Inspect a saved snapshot
+
+These commands work with the keyboard disconnected. No hidraw access is needed.
 
 ```fish
-cargo test --locked
 cargo build --locked
-target/debug/gk68 scan
-target/debug/gk68 identity
-mkdir -p -m 700 backups
-target/debug/gk68 snapshot backups/second.json
+target/debug/gk68 decode backups/original.json
+target/debug/gk68 decode backups/gk68-v2.json --all
 ```
 
-Scan reads sysfs only. Identity and snapshot send vendor read requests.
-Snapshot requires model 2967 revision 0405 and two equal passes. Use a
-fresh file on a filesystem supporting hard links. Never commit captures.
-Python supports the same commands and an offline matrix FILE command for
-512-byte raw matrices. See [protocol notes](PROTOCOL.md) for coverage.
+By default, `decode` compares all base and Fn matrices to the vendor defaults.
+For auxiliary banks it prints nonzero slots. Each changed row gives the slot,
+physical position, current raw bytes, and default → current assignment. Empty
+means four zero bytes. Unknown assignments retain their raw value. Knob order
+is volume-down position, volume-up position, then press. No clockwise direction
+is assumed.
 
-On another Fedora workstation install the rule and reconnect the keyboard.
+`--all` adds unchanged mapped positions, picture colors by position, and the
+keys sharing each group of magnetic settings. Both modes summarize macro
+records without printing the recorded keystrokes. Treat raw captures as
+sensitive. The original unversioned format and schema 2 are supported.
+Malformed pages, missing groups and unknown versions fail validation.
+
+## Capture over USB
+
+Close qmk.top and any other configurators first. On a new Fedora workstation,
+install the rule, reload udev, then reconnect the keyboard.
 
 ```fish
 sudo install -m 0644 70-gk68.rules /etc/udev/rules.d/70-gk68.rules
 sudo udevadm control --reload-rules
+```
+
+```fish
+target/debug/gk68 scan
+target/debug/gk68 identity
+mkdir -p -m 700 backups
+target/debug/gk68 snapshot backups/next.json
+target/debug/gk68 decode backups/next.json
+```
+
+Scan uses sysfs. Identity and snapshot send only vendor read requests via
+HID feature reports. Avoid switching profiles or changing settings during the
+two passes. A new 0600 file is published only if both passes match. Use a
+fresh name on a filesystem supporting hard links. Keep backups out of git.
+The Python 3 ctypes reference still captures only the original subset.
+
+**Recovery remains unverified.** Some zero settings are indistinguishable
+from request echoes. The CLI flags them as provisional. Calibration,
+dynamic RGB frames and inactive-profile magnetic settings remain outside
+coverage. See [protocol notes](PROTOCOL.md) for evidence and limitations.
+
+## Offline checks
+
+```fish
+cargo test --locked
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
 ```

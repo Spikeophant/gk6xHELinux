@@ -15,3 +15,11 @@ with evidence, distinguishing vendor code from actual wired observations.
   other configurators during captures. No concurrent device requests.
 - Review and stage changes. The owner authors commits. Keep future GUI separate
   from transport and use the CyberPastel desktop palette.
+- Keep decode offline and support both unversioned Python/Rust files and
+  schema 2. Keep the capture and validation plans in sync. Never use a
+  snapshot to supply hardware command bytes.
+- Treat macro pages as sensitive even for unassigned slots. Keep real
+  payloads out of fixtures, logs, errors and git. Test with synthetic data.
+- Resolve conflicts using model 2967's v4 driver and record the source.
+  Preserve unknown values. Flag possible request echoes and never claim
+  restore coverage on the strength of identical reads alone.
