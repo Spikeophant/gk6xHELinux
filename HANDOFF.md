@@ -91,12 +91,12 @@ RDMCTMZT makes the board, and its screen is in several Epomaker boards too.
 ## Live content, first step
 `gk68 if68-live-test --write` passed live on 2026-12-24. It uses the order of Yunzii's tool for
 the IF68, which has no `1b` for GIFs, then sends the frames 1 s ahead while they play.
-It counted cleanly, with every frame at least 818 ms early. Still open: whether the
-corner colors are right, and whether a download page shows. Next is a page that keeps running:
+It counted cleanly, with every frame at least 818 ms early. Next is a page that keeps running:
 switching between files without a download page (`10`, list, `11`, `1a`, seen on the
 QK108 only), then clock, load and messages on it.
 
-`gk68 if68-switch-test --write` waits for the owner: two pages, 7 switches 2 s apart, each
-`10`, list, `11`, `1a`, then the list is read back with `14`. To learn: whether it goes
-1 2 1 2 1 2 1 2, and whether a download page or a flash shows in between. After that,
+`gk68 if68-switch-test --write` passed live on 2026-12-24: two pages, 7 switches 2 s apart, each
+`10`, list, `11`, `1a`, then the list is read back with `14`. It went
+1 2 1 2 1 2 1 2 with nothing in between, 183 ms at most, and with the right colors.
+Only during the upload at the start did garbage show. Now
 erasing used blocks between `10` and `11` is the last unknown for a page that keeps running.

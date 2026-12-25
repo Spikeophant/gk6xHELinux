@@ -601,7 +601,11 @@ From Yunzii's tool. This order worked live on 2026-12-24. Same layout as the pic
   what keyscreen reports for the QK108.
 Observed on 2026-12-24: a counter of 20 s at 10 frames per second, sent while it played,
 counted without white or broken parts. Each frame was in flash at least 818 ms before
-its time. The owner did not say how the corner colors looked or whether a download page showed.
+its time. The corner colors are right.
+Also observed: `10`, the list, `11` and `1a` switch to another file in flash in 183 ms or
+less, with no download page. `14` then reads back the list as sent. During the upload
+itself garbage showed for a while, probably because the old GIF, whose flash was being
+rewritten, was still playing. Not proven.
 From keyscreen (QK108, not seen here): byte 7 of a reply is 0f if refused, and the screen
 reads about 3 frames ahead.
 The format QGIF is described in src/qgif.rs.
