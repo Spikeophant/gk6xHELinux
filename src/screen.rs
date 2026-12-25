@@ -15,6 +15,9 @@ use std::io::{Error, Write as Out};
 use std::path::Path;
 use std::time::Duration;
 
+mod live;
+pub use live::live_test;
+
 /// The web tool repeats the request at this pace until the screen is there.
 const PACE: Duration = Duration::from_millis(400);
 const TRIES: usize = 25;
@@ -176,6 +179,10 @@ impl Frame {
     pub fn answer(&self, reply: &Page) -> Option<Result<Page>> {
         match reply[..2] {
             [0xd1 | 0xd2, _] => None,
+            // Seen on a QK108 for a request that it does not know.
+            _ if reply[..2] == self.0[..2] && reply[7] == 0x0f => {
+                Some(Err(Error::other("The screen refused this")))
+            }
             _ if reply[..2] == self.0[..2] => Some(Ok(*reply)),
             _ => Some(Err(Error::other(format!("Unexpected reply {}", hex(reply))))),
         }

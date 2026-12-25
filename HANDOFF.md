@@ -87,3 +87,11 @@ RDMCTMZT makes the board, and its screen is in several Epomaker boards too.
 - Chips: the RT82 keyboard has an Eastsoft ES32 (FS026). The screen chip is not
   known. Its bootloader is a700:0002 "X-Loader", with no public tool or protocol,
   and no known way to read the firmware out over USB.
+
+## Live content, first step
+`gk68 if68-live-test --write` passed live on 2026-12-24. It uses the order of Yunzii's tool for
+the IF68, which has no `1b` for GIFs, then sends the frames 1 s ahead while they play.
+It counted cleanly, with every frame at least 818 ms early. Still open: whether the
+corner colors are right, and whether a download page shows. Next is a page that keeps running:
+switching between files without a download page (`10`, list, `11`, `1a`, seen on the
+QK108 only), then clock, load and messages on it.

@@ -147,6 +147,10 @@ of this computer. The window has a button for it. Both need the second line of `
 `gk68 if68-picture-test --write` replaces the first picture on the screen with a
 test picture. The other pictures may turn white. None of them can be saved.
 
+`gk68 if68-live-test --write` replaces all GIFs on the screen with a counter from 1 to
+20, most of which is sent while it plays. Press Fn+P first to see it. The GIFs cannot
+be saved. If the screen hangs, unplug USB and switch the battery off for 10 seconds.
+
 `gk68-notify watch` shows desktop notifications on the screen. Name apps after it to
 show only those. `gk68-notify names` prints the names of apps as they notify. If several
 arrive during an upload, only the newest is shown. To start it at login:

@@ -53,6 +53,10 @@ with evidence, distinguishing vendor code from actual wired observations.
   2026-12-24. aa 10, 17 and 11 set its clock, which passed live too. The owner allowed
   replacing its pictures and GIFs without a backup on 2026-12-24, and does not
   mind wear. aa 12, 1b, 1d, 1e and 1a replace picture 1, which passed live.
+  aa 14, 15, 16, 18 and 19 replace the GIFs (src/screen/live.rs), which passed live
+  on 2026-12-24, also sending 19 while the GIF plays.
+  Send 14 only at address 0, keep each erase under about 5 s, and never send 19
+  after 1b: each of these froze a QK108.
 - gk68-notify forwards every app unless some are named, as the owner decided. It
   never prints or logs message text. Our programs take turns on the IF68 through a lock file.
 - Match the exact USB interface and feature descriptor. Confirm identity before

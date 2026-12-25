@@ -15,6 +15,7 @@ pub mod live_profile;
 pub mod live_switch;
 pub mod live_theme;
 pub mod live_via;
+pub mod qgif;
 pub mod rgb;
 pub mod screen;
 pub mod snapshot;

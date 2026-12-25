@@ -590,3 +590,18 @@ Pictures of the screen, from the web tool, observed on 2026-12-24 with one pictu
   asked for. Not proven.
 - During an upload the screen shows a download page. It then goes back to the page it
   was on, so a new picture is seen at once only from the picture page.
+
+### GIFs on the IF68's screen
+From Yunzii's tool. This order worked live on 2026-12-24. Same layout as the pictures:
+- `aa 14` (56 at 5) reads the list. From byte 8: 0, number of GIFs, blocks in use, then
+  for each GIF its first block, 0 and its length in 3 bytes, little endian.
+- `aa 15` writes the list in three parts: 56 bytes at 0, 56 at 56, 16 at 112. `aa 16`
+  (56 at 5) ends it. `aa 18` (1 at 5, blocks at 8) erases, then 500 ms per block.
+- `aa 19` writes data like `1e`. Then `1a`, the clock, `11`. There is no `1b` here, unlike
+  what keyscreen reports for the QK108.
+Observed on 2026-12-24: a counter of 20 s at 10 frames per second, sent while it played,
+counted without white or broken parts. Each frame was in flash at least 818 ms before
+its time. The owner did not say how the corner colors looked or whether a download page showed.
+From keyscreen (QK108, not seen here): byte 7 of a reply is 0f if refused, and the screen
+reads about 3 frames ahead.
+The format QGIF is described in src/qgif.rs.
