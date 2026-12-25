@@ -612,3 +612,38 @@ the first block again. Three times in a row, no download page.
 From keyscreen (QK108, not seen here): byte 7 of a reply is 0f if refused, and the screen
 reads about 3 frames ahead.
 The format QGIF is described in src/qgif.rs.
+
+## Semitek GK6X (older GK64 and GK68)
+
+Observed on 2026-12-25 from sysfs only: USB 1ea7:0907 bcdDevice 0300, SEMITEK
+"USB-HID Gaming Keyboard", serial SN0000000001. Interface 01 is vendor usage
+FF00:50 with 64-byte unnumbered input (endpoint 83) and output (04) reports. The
+kernel driver is semitek. The owner says this one is a GK64.
+
+`gk68 semitek-identity` read it live on 2026-12-25, twice with the same result:
+01 01 gave 1064209005010000 (firmware 90206410, version 1.05) and 01 08 gave
+09002627ffff7c48 (model 656801801). GK6X lists that pair as "GK64 RGB". So the packet
+format, both checksums and these two requests are confirmed. Many 64 and 68 key models share this USB identity.
+
+Everything below except 01 01 and 01 08 is from other people's work and was not tried here:
+[wgwoods' notes](https://gist.github.com/wgwoods/3b436da2097f17225cede02d7cfcb768)
+and [GK6X](https://github.com/pixeltris/GK6X) (code MIT, its Build/Data proprietary).
+
+Packets: command, subcommand, LE16 offset (in answers byte 2 is the result, 1 is
+good), 0, payload size up to 56, LE16 CRC-16/CCITT-FALSE over all 64 bytes with the
+CRC zero, payload from 8.
+
+| Request | Meaning |
+| --- | --- |
+| 01 01 | LE32 firmware id, minor, major version |
+| 01 08 | LE32 model, LE16 unknown, LE16 CRC of those 6 bytes |
+| 01 09 | Two buffer sizes |
+| 03 | Restart, 03 02 into the bootloader. Never send |
+| 0b layer | Switch layer: 1 base, 2 to 4 saved layers, 5 driver |
+| 0c | Ping. GK6X sends it after about 300 ms of silence |
+| 15, 16, 17, 1a | Driver layer: macros, keys, config, live lighting |
+| 21 layer type | Erase one kind of data of a layer |
+| 22, 25, 26, 27, 31 | Then write its keys, macros, press lighting, lighting, Fn keys |
+
+GK6X says the driver layer works only while software is connected. That it leaves the
+saved layers alone is an assumption to test. No request to read a layer is known.

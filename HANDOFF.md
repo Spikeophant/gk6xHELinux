@@ -14,6 +14,14 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   lighting set in the window then survived a replug, so 09 does store.
 - Tests: 145 library, 37 GUI, 9 notify, all passing.
 
+- Semitek GK64 (1ea7:0907): `gk68 semitek-identity` passed live on 2026-12-25: model
+  656801801, firmware 90206410, version 1.05. Next is live lighting on the driver layer. 68s with the same protocol can follow.
+
+## Ideas from the owner, 2026-12-25
+One service for every board that has something to show: the IF68 page as now, live
+lighting on the GK64 and GK68, for example with music. On the GK68 that needs 0f
+(sendSyncColor), which was never sent and whose color layout is not traced.
+
 ## Next
 1. The owner tries the Set screen clock button. The command `if68-clock --write`
    passed live on 2026-12-24 and the screen showed the right time.

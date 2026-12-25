@@ -57,6 +57,13 @@ with evidence, distinguishing vendor code from actual wired observations.
   on 2026-12-24, also sending 19 while the GIF plays.
   Send 14 only at address 0, keep each erase under about 5 s, and never send 19
   after 1b: each of these froze a QK108.
+- Semitek GK6X (1ea7:0907, src/semitek.rs), starting with the owner's old GK64. It
+  can only be identified so far. The owner approved on 2026-12-25 writing the saved
+  layers of the GK64 without a backup, since no way to read them is known. The
+  other rules still apply: the owner runs live writes, typed frames only, exact model
+  and firmware, Enter and Fn locked. Try the driver layer first. Never send 03, it
+  restarts the keyboard, also into its bootloader. Do not copy GK6X's Build/Data,
+  it is proprietary.
 - gk68-notify forwards every app unless some are named, as the owner decided. It
   never prints or logs message text. Our programs take turns on the IF68 through a lock file.
 - Match the exact USB interface and feature descriptor. Confirm identity before

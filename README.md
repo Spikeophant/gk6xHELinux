@@ -36,6 +36,7 @@ The IF68 rule also covers its separate screen interface.
 ```fish
 sudo install -m 0644 70-gk68.rules /etc/udev/rules.d/70-gk68.rules
 sudo install -m 0644 70-if68.rules /etc/udev/rules.d/70-if68.rules
+sudo install -m 0644 70-semitek.rules /etc/udev/rules.d/70-semitek.rules
 sudo udevadm control --reload-rules
 ```
 

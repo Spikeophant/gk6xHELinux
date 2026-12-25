@@ -18,6 +18,7 @@ pub mod live_via;
 pub mod qgif;
 pub mod rgb;
 pub mod screen;
+pub mod semitek;
 pub mod snapshot;
 pub mod theme;
 pub mod via;

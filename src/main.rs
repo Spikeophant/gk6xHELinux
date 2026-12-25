@@ -1,7 +1,7 @@
 //! Command line. The work is in the library.
 use gk68::snapshot::capture;
 use gk68::{Device, Result, backup_path, discover, dynamic_light, hex, identity, load, save};
-use gk68::{chatter, decode, diff, keymap, live, live_debounce, live_keymap, live_macro, live_options, live_profile, live_switch, live_theme, live_via, rgb, screen, snapshot, theme, via};
+use gk68::{chatter, decode, diff, keymap, live, live_debounce, live_keymap, live_macro, live_options, live_profile, live_switch, live_theme, live_via, rgb, screen, semitek, snapshot, theme, via};
 use gk68::if68::IF68;
 use serde_json::Value;
 use std::ffi::c_int;
@@ -103,6 +103,9 @@ fn main() -> Result<()> {
         [cmd] if cmd == "if68-read" => {
             let mut dev = via::Device::open(&IF68)?;
             print!("{}", via::render(&via::read(&mut dev, &IF68)?, &IF68));
+        }
+        [cmd] if cmd == "semitek-identity" => {
+            print!("{}", semitek::render(&semitek::identify(&mut semitek::Device::open()?)?));
         }
         [cmd] if cmd == "identity" => {
             println!(
@@ -455,7 +458,7 @@ fn main() -> Result<()> {
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
                  | keymap FILE [--layer 0-3] KEY=ACTION... \
-                 | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | if68-picture-test --write | if68-live-test --write | if68-switch-test --write | if68-erase-test --write | key-set KEY=ACTION... | key-restore FILE \
+                 | semitek-identity | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | if68-picture-test --write | if68-live-test --write | if68-switch-test --write | if68-erase-test --write | key-set KEY=ACTION... | key-restore FILE \
                  | fn-test --write | fn-set [--mac] KEY=ACTION... | fn-restore FILE",
             ));
         }
