@@ -9,11 +9,14 @@ use gk68::live_switch::{PHRASE, Switches, switches_restore, switches_set};
 use gk68::live_theme::{theme_restore, theme_set};
 use gk68::rgb::{self, Lights, Paint};
 use gk68::theme::{Picture, show_args};
+use gk68::if68::IF68;
+use gk68::{live_via, via};
 use gk68::{Device, Result, backup_path, discover, save};
+use crate::Keyboard;
 use crate::settings::{self, Settings};
 use iced::futures::Stream;
 use iced::futures::channel::mpsc::{UnboundedSender, unbounded};
-use std::io::{LineWriter, Write};
+use std::io::{Error, LineWriter, Write};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread::JoinHandle;
@@ -35,9 +38,19 @@ pub enum Kind {
     Switches,
     Option,
     Profile,
+    /// Keys and the knob of the IF68. Its backups always hold everything.
+    ViaKeys,
+    ViaLights,
 }
 
 impl Kind {
+    pub fn keyboard(self) -> Keyboard {
+        match self {
+            Kind::ViaKeys | Kind::ViaLights => Keyboard::If68,
+            _ => Keyboard::Gk68,
+        }
+    }
+
     pub fn lighting(self) -> bool {
         matches!(self, Kind::Lights | Kind::Paint | Kind::Theme)
     }
@@ -66,6 +79,9 @@ pub enum Order {
     Option(Change),
     /// Switch to this one, 0 to 3.
     Profile(u8),
+    /// For the IF68.
+    ViaKeys(live_via::Change),
+    ViaLights(live_via::Change),
     Restore(Backup),
 }
 
@@ -81,6 +97,8 @@ impl Order {
             Order::Switches(_) => Kind::Switches,
             Order::Option(_) => Kind::Option,
             Order::Profile(_) => Kind::Profile,
+            Order::ViaKeys(_) => Kind::ViaKeys,
+            Order::ViaLights(_) => Kind::ViaLights,
             Order::Restore(backup) => backup.kind,
         }
     }
@@ -163,6 +181,44 @@ pub fn run<P: Port>(
     let _ = events.unbounded_send(Event::Done(result.map_err(|e| e.to_string())));
 }
 
+/// The same for the IF68. The window reads it again afterwards by itself.
+pub fn run_via<L: via::Link>(
+    open: impl FnOnce() -> Result<L>,
+    order: Order,
+    path: impl FnOnce(&str) -> Result<String>,
+    events: &UnboundedSender<Event>,
+    answers: &Receiver<bool>,
+    pause: impl Fn(Duration),
+    tick: Duration,
+) {
+    let out = &mut LineWriter::new(Lines(events.clone()));
+    let keep = |v: &_| {
+        let path = path("if68")?;
+        save(&path, v)?;
+        let _ = events.unbounded_send(Event::Saved(path));
+        Ok(())
+    };
+    let confirm = |phrase| {
+        let _ = events.unbounded_send(Event::Ask(phrase));
+        Ok(wait(events, answers, tick))
+    };
+    let result = open().and_then(|mut dev| match order {
+        Order::ViaKeys(change) | Order::ViaLights(change) => {
+            live_via::set(&mut dev, &IF68, &change, keep, confirm, pause, out)
+        }
+        Order::Restore(Backup { kind, path }) if kind.keyboard() == Keyboard::If68 => {
+            let file = serde_json::from_slice(&std::fs::read(path)?)?;
+            live_via::restore(&mut dev, &IF68, &file, pause, out)
+        }
+        _ => Err(wrong_keyboard()),
+    });
+    let _ = events.unbounded_send(Event::Done(result.map_err(|e| e.to_string())));
+}
+
+fn wrong_keyboard() -> Error {
+    Error::other("This change is for the other keyboard. Nothing was written")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn carry_out(
     dev: &mut impl Port,
@@ -205,6 +261,7 @@ fn carry_out(
         Order::Profile(n) => {
             profile_set(dev, n, |v| keep("profile", v), confirm, pause, out)
         }
+        Order::ViaKeys(_) | Order::ViaLights(_) => Err(wrong_keyboard()),
         Order::Restore(Backup { kind, path }) => {
             let file = serde_json::from_slice(&std::fs::read(path)?)?;
             match kind {
@@ -216,6 +273,7 @@ fn carry_out(
                 Kind::Option => option_restore(dev, &file, pause, out),
                 Kind::Profile => profile_restore(dev, &file, confirm, pause, out),
                 Kind::Switches => switches_restore(dev, &file, || confirm(PHRASE), pause, out),
+                Kind::ViaKeys | Kind::ViaLights => Err(wrong_keyboard()),
             }
         }
     }
@@ -227,10 +285,18 @@ static WORKER: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 pub fn start(order: Order, answers: Receiver<bool>) -> impl Stream<Item = Event> {
     let (events, stream) = unbounded();
     let worker = std::thread::spawn(move || {
-        let open = || Device::open(&discover()?);
         let path = |prefix: &str| backup_path(prefix);
-        let tick = Duration::from_secs(1);
-        run(open, order, path, &events, &answers, std::thread::sleep, tick);
+        let (pause, tick) = (std::thread::sleep, Duration::from_secs(1));
+        match order.kind().keyboard() {
+            Keyboard::Gk68 => {
+                let open = || Device::open(&discover()?);
+                run(open, order, path, &events, &answers, pause, tick);
+            }
+            Keyboard::If68 => {
+                let open = || via::Device::open(&IF68);
+                run_via(open, order, path, &events, &answers, pause, tick);
+            }
+        }
     });
     *WORKER.lock().unwrap() = Some(worker);
     stream

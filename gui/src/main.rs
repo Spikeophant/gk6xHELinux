@@ -114,12 +114,12 @@ struct Job {
 
 struct App {
     /// The one on display. The rest of this struct is about the GK68, except
-    /// the three fields after this one.
+    /// the four fields after this one.
     keyboard: Keyboard,
     via: via::Status,
     layer: usize,
-    /// Matrix row and column of the picked key.
-    place: Option<(u8, u8)>,
+    place: Option<via::Place>,
+    via_edits: via::Edits,
     job: Option<Job>,
     /// How the last write ended.
     outcome: Option<Result<&'static str, String>>,
@@ -149,7 +149,8 @@ enum Message {
     Use(Keyboard),
     ViaLoaded(Result<gk68::via::State, String>),
     ShowLayer(usize),
-    SelectPlace((u8, u8)),
+    SelectPlace(via::Place),
+    Via(via::Edit),
     Loaded(Result<Board, String>),
     Show(View),
     Select(usize),
@@ -198,6 +199,7 @@ impl App {
             via: via::Status::Reading,
             layer: 0,
             place: None,
+            via_edits: via::Edits::new(),
             job: None,
             outcome: None,
             undo: vec![],
@@ -256,14 +258,17 @@ impl App {
         let stuck = result.as_ref().is_err_and(|e| e.contains(STUCK) || e.contains(RESET_FAILED));
         let failed = result.is_err();
         // These undo themselves. No backup means nothing was written.
-        let undone = failed && matches!(job.kind, Kind::Keys | Kind::Fn | Kind::Switches | Kind::Option | Kind::Profile) && !stuck;
+        let undone = failed && matches!(
+            job.kind,
+            Kind::Keys | Kind::Fn | Kind::Switches | Kind::Option | Kind::Profile | Kind::ViaKeys | Kind::ViaLights
+        ) && !stuck;
         let left_changed = job.saved.is_some() && !undone;
         self.outcome = Some(result.map(|()| match job.kind {
             _ if job.restoring => "Undone. The earlier settings are back and verified.",
             _ if !left_changed => "Already set. Nothing was written.",
-            Kind::Keys => "Done. The new keys are on the keyboard and verified.",
+            Kind::Keys | Kind::ViaKeys => "Done. The new keys are on the keyboard and verified.",
             Kind::Fn => "Done. The new Fn combos are on the keyboard and verified.",
-            Kind::Lights => "Done. The new lighting is on the keyboard and verified.",
+            Kind::Lights | Kind::ViaLights => "Done. The new lighting is on the keyboard and verified.",
             Kind::Paint => "Done. All 17 effects were written. Try Fn+[ and Fn+]. Undo brings back only the effect showing.",
             Kind::Debounce => "Done. The new debounce is on the keyboard and verified.",
             Kind::Option => "Done. The new setting is on the keyboard and verified.",
@@ -271,8 +276,10 @@ impl App {
             Kind::Profile => "Done. The keyboard is on the new profile.",
             Kind::Theme => "Done. The theme is on the keyboard and verified.",
         }));
-        if job.restoring && !failed {
-            self.undo.pop();
+        if job.restoring && !failed
+            && let Some(n) = self.last_backup()
+        {
+            self.undo.remove(n);
         }
         if let Some(path) = job.saved.filter(|_| left_changed) {
             self.undo.push(Backup { kind: job.kind, path });
@@ -283,6 +290,9 @@ impl App {
         }
         if !failed && job.kind.lighting() {
             self.draft = Draft::default();
+        }
+        if !failed && job.kind == Kind::ViaLights {
+            self.via_edits.light = via::Tweaks::default();
         }
         if !failed && job.kind == Kind::Debounce {
             self.debounce = None;
@@ -354,10 +364,21 @@ impl App {
                 }
             }
             Message::Use(_) => {}
-            Message::ViaLoaded(Ok(state)) => self.via = via::Status::Ready(state),
+            Message::ViaLoaded(Ok(state)) => {
+                self.via_edits.drop_done(&state);
+                self.via = via::Status::Ready(state);
+            }
             Message::ViaLoaded(Err(e)) => self.via = via::Status::Failed(e),
-            Message::ShowLayer(n) => self.layer = n,
+            Message::ShowLayer(n) => {
+                self.layer = n;
+                self.via_edits.lighting = false;
+            }
             Message::SelectPlace(at) => self.place = Some(at),
+            Message::Via(edit) => {
+                if let Some(order) = via::update(self, edit) {
+                    return self.write(order);
+                }
+            }
             Message::Read => {
                 self.status = Status::Reading;
                 return Task::perform(async { read_board() }, Message::Loaded);
@@ -460,10 +481,10 @@ impl App {
             }
             Message::Undo => {
                 // Never while a read is using the keyboard.
-                if let Some(backup) = self.undo.last().cloned()
-                    && !matches!(self.status, Status::Reading)
+                if let Some(n) = self.last_backup()
+                    && !self.reading()
                 {
-                    return self.write(Order::Restore(backup));
+                    return self.write(Order::Restore(self.undo[n].clone()));
                 }
             }
             Message::Writer(Event::Done(result)) => return self.done(result),
@@ -543,6 +564,11 @@ impl App {
             }
             _ => format!("Fn + {name}"),
         }
+    }
+
+    /// The newest backup of the keyboard on display.
+    fn last_backup(&self) -> Option<usize> {
+        self.undo.iter().rposition(|backup| backup.kind.keyboard() == self.keyboard)
     }
 
     /// Whether the keyboard on display is being read.
@@ -641,7 +667,7 @@ impl App {
             Err(e) => (ERROR, e.as_str()),
         };
         let mut out = column![text(words).size(14).color(color)];
-        if let Some(Backup { kind, path }) = self.undo.last() {
+        if let Some(Backup { kind, path }) = self.last_backup().map(|n| &self.undo[n]) {
             let what = match kind {
                 Kind::Keys | Kind::Fn => "keys",
                 Kind::Lights | Kind::Paint => "lighting",
@@ -650,6 +676,7 @@ impl App {
                 Kind::Option => "settings",
                 Kind::Profile => "profile number",
                 Kind::Switches => "switch types",
+                Kind::ViaKeys | Kind::ViaLights => "keys, knob and lighting",
             };
             out = out.push(
                 row![
@@ -876,8 +903,8 @@ impl App {
 fn writing(job: &Job) -> Element<'_, Message> {
     let title = match job.kind {
         _ if job.restoring => "Putting the old settings back",
-        Kind::Keys | Kind::Fn => "Applying your changes",
-        Kind::Lights => "Changing the lighting",
+        Kind::Keys | Kind::Fn | Kind::ViaKeys => "Applying your changes",
+        Kind::Lights | Kind::ViaLights => "Changing the lighting",
         Kind::Paint => "Painting all effects",
         Kind::Theme => "Storing the theme",
         Kind::Debounce => "Changing the debounce",
@@ -893,9 +920,14 @@ fn writing(job: &Job) -> Element<'_, Message> {
     let Some(phrase) = job.ask.filter(|_| !job.answered) else {
         return card(out.push(hint(busy)));
     };
+    let name = match job.kind.keyboard() {
+        Keyboard::Gk68 => "GK68",
+        Keyboard::If68 => "IF68",
+    };
+    let ask = format!("The change is live. To keep it, type this on the {name}, then Enter:");
     let say = if job.wrong { "That does not match. Try again." } else { "" };
     card(
-        out.push(text("The change is live. To keep it, type this on the GK68, then Enter:").size(15))
+        out.push(text(ask).size(15))
             .push(text(phrase).size(24).color(CYAN))
             .push(
                 text_input("Type it here", &job.typed)
@@ -1011,10 +1043,11 @@ mod tests {
     use gk68::Page;
     use gk68::keymap::KeyFrame;
     use gk68::live::Port;
-    use iced::futures::channel::mpsc::unbounded;
+    use iced::futures::channel::mpsc::{UnboundedSender, unbounded};
     use iced::futures::executor::block_on_stream;
     use iced_test::Simulator;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::Receiver;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -1248,16 +1281,19 @@ mod tests {
         click(&mut app, "IF68");
         assert!(app.reading() && ui(&app).find("Reading. Nothing is written.").is_ok());
         let _ = app.update(Message::ViaLoaded(Ok(via_state())));
-        for words in ["starlight dual sat", "Volume down", "Knob press"] {
+        for words in ["Volume down", "Knob press"] {
             assert!(ui(&app).find(words).is_ok(), "{words}");
         }
+        click(&mut app, "Lighting");
+        assert!(ui(&app).find("starlight dual sat").is_ok());
+        click(&mut app, "Windows");
         assert!(ui(&app).find("`").is_err());
         click(&mut app, "Up");
-        assert!(app.place == Some((3, 14)) && ui(&app).find("0x0052").is_ok());
+        assert!(app.place == Some(via::Place::Key((3, 14))) && ui(&app).find("0x0052").is_ok());
         click(&mut app, "Fn (Windows)");
         click(&mut app, "`");
-        assert!(app.place == Some((0, 0)) && ui(&app).find("0x0035").is_ok());
-        // Nothing here can write, and the GK68 is as it was.
+        assert!(app.place == Some(via::Place::Key((0, 0))) && ui(&app).find("0x0035").is_ok());
+        // Nothing is planned, and the GK68 is as it was.
         assert!(ui(&app).find("Apply to keyboard").is_err() && app.job.is_none());
         click(&mut app, "GK68");
         assert!(matches!(app.status, Status::Ready(_)) && ui(&app).find("Fn (Mac)").is_ok());
@@ -1268,7 +1304,234 @@ mod tests {
         state.knob = Err("no knob".into());
         state.lighting = Err("no lights".into());
         let _ = app.update(Message::ViaLoaded(Ok(state)));
-        assert!(ui(&app).find("no knob").is_ok() && ui(&app).find("no lights").is_ok());
+        assert!(ui(&app).find("no knob").is_ok());
+        click(&mut app, "Lighting");
+        assert!(ui(&app).find("no lights").is_ok());
+    }
+
+    /// A simulated IF68 that outlives the writer thread, and how often it was written.
+    #[derive(Clone)]
+    struct FakeVia(Arc<Mutex<(gk68::via::State, usize)>>);
+
+    impl FakeVia {
+        fn new() -> Self {
+            Self(Arc::new(Mutex::new((via_state(), 0))))
+        }
+        fn state(&self) -> gk68::via::State {
+            self.0.lock().unwrap().0.clone()
+        }
+        fn writes(&self) -> usize {
+            self.0.lock().unwrap().1
+        }
+    }
+
+    impl gk68::via::Link for FakeVia {
+        fn read(&mut self, what: gk68::via::Read) -> gk68::Result<gk68::via::Report> {
+            let state = self.state();
+            let light = state.lighting.unwrap();
+            let mut b = what.request();
+            match b[0] {
+                0x01 => b[2] = state.protocol as u8,
+                0x02 => (),
+                0x11 => b[1] = state.layers.len() as u8,
+                0x12 => {
+                    let keys: Vec<u8> = state.layers.concat().iter().flat_map(|k| k.to_be_bytes()).collect();
+                    let (at, len) = (usize::from(u16::from_be_bytes([b[1], b[2]])), usize::from(b[3]));
+                    b[4..4 + len].copy_from_slice(&keys[at..at + len]);
+                }
+                0x14 => {
+                    let code = state.knob.unwrap()[usize::from(b[1])][usize::from(b[3])];
+                    b[4..6].copy_from_slice(&code.to_be_bytes());
+                }
+                0x08 => match b[2] {
+                    1 => b[3] = light.brightness,
+                    2 => b[3] = light.effect,
+                    3 => b[3] = light.speed,
+                    _ => b[3..5].copy_from_slice(&[light.hue, light.saturation]),
+                },
+                other => panic!("{other:#x} is not a read"),
+            }
+            Ok(b)
+        }
+
+        fn write(&mut self, what: &gk68::live_via::Write) -> gk68::Result<()> {
+            let b = what.bytes();
+            let (state, writes) = &mut *self.0.lock().unwrap();
+            *writes += 1;
+            let code = u16::from_be_bytes([b[4], b[5]]);
+            let light = state.lighting.as_mut().unwrap();
+            match (b[0], b[2]) {
+                (0x05, row) => state.layers[usize::from(b[1])][usize::from(row) * 16 + usize::from(b[3])] = code,
+                (0x15, _) => state.knob.as_mut().unwrap()[usize::from(b[1])][usize::from(b[3])] = code,
+                (0x07, 1) => light.brightness = b[3],
+                (0x07, 2) => light.effect = b[3],
+                (0x07, 3) => light.speed = b[3],
+                (0x07, 4) => (light.hue, light.saturation) = (b[3], b[4]),
+                (0x09, _) => (),
+                other => panic!("{other:x?} must never be sent"),
+            }
+            Ok(())
+        }
+    }
+
+    fn edit(app: &mut App, edit: via::Edit) {
+        let _ = app.update(Message::Via(edit));
+    }
+
+    fn assign(app: &mut App, layer: usize, place: via::Place, code: u16) {
+        let action = via::offered().into_iter().find(|action| action.code == code).unwrap();
+        let _ = app.update(Message::ShowLayer(layer));
+        let _ = app.update(Message::SelectPlace(place));
+        edit(app, via::Edit::Assign(action));
+    }
+
+    /// The window on the IF68, as the fake holds it.
+    fn on_if68(dev: &FakeVia) -> App {
+        let mut app = ready();
+        click(&mut app, "IF68");
+        let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
+        app
+    }
+
+    const TAB: via::Place = via::Place::Key((1, 0));
+    const RIGHT: via::Place = via::Place::Turn { clockwise: true };
+
+    fn planned_order(app: &App) -> Order {
+        let keys = app.via_edits.plan.iter().map(|(&spot, &code)| (spot, code)).collect();
+        Order::ViaKeys(gk68::live_via::Change { keys, ..Default::default() })
+    }
+
+    #[test]
+    fn if68_keys_apply_on_all_layers_and_undo() {
+        let dev = FakeVia::new();
+        let mut app = on_if68(&dev);
+        assign(&mut app, 0, TAB, 0x2b);
+        assign(&mut app, 3, RIGHT, 0xae);
+        assert!(ui(&app).find("Windows: A  →  Tab").is_ok());
+        assert!(ui(&app).find("Fn (Mac): Knob right  →  Play/pause").is_ok());
+        let order = planned_order(&app);
+        click(&mut app, "Apply to keyboard");
+        assert_eq!(app.job.as_ref().unwrap().kind, Kind::ViaKeys);
+        let mut asked = 0;
+        drive_via(&mut app, &dev, order, |app| {
+            asked += 1;
+            assert!(ui(app).find("The change is live. To keep it, type this on the IF68, then Enter:").is_ok());
+            let phrase = app.job.as_ref().unwrap().ask.unwrap();
+            let _ = app.update(Message::Typed(phrase.into()));
+            let _ = app.update(Message::Confirm);
+        });
+        assert!(asked == 1 && matches!(app.outcome, Some(Ok(_))), "{:?}", app.outcome);
+        let mut expected = via_state();
+        expected.layers[0][16] = 0x2b;
+        expected.knob.as_mut().unwrap()[3][1] = 0xae;
+        assert_eq!(dev.state(), expected);
+        assert!(app.reading(), "the keyboard is read again");
+        let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
+        assert!(app.via_edits.plan.is_empty());
+
+        let backup = app.undo[0].clone();
+        click(&mut app, "Undo last change");
+        drive_via(&mut app, &dev, Order::Restore(backup.clone()), |_| panic!("no phrase to undo"));
+        assert!(app.undo.is_empty() && matches!(app.outcome, Some(Ok(_))));
+        assert_eq!(dev.state(), via_state());
+        std::fs::remove_file(&backup.path).unwrap();
+    }
+
+    #[test]
+    fn if68_keys_come_back_without_the_phrase() {
+        let dev = FakeVia::new();
+        let mut app = on_if68(&dev);
+        assign(&mut app, 1, TAB, 0x2b);
+        let order = planned_order(&app);
+        click(&mut app, "Apply to keyboard");
+        drive_via(&mut app, &dev, order, |app| _ = app.update(Message::Cancel));
+        assert!(matches!(&app.outcome, Some(Err(e)) if e.contains("back and verified")));
+        assert!(dev.state() == via_state() && dev.writes() == 2 && app.undo.is_empty());
+        // The plan is kept, to try again.
+        let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
+        assert_eq!(app.via_edits.plan.len(), 1);
+    }
+
+    #[test]
+    fn if68_plans_skip_protected_keys_and_what_is_already_there() {
+        let mut app = on_if68(&FakeVia::new());
+        for at in gk68::if68::IF68.locked {
+            for layer in 0..4 {
+                assign(&mut app, layer, via::Place::Key(*at), 0x2b);
+                assert!(ui(&app).find("Protected, so you can always fix the keyboard.").is_ok());
+            }
+        }
+        assign(&mut app, 0, TAB, 0x04);
+        assert!(app.via_edits.plan.is_empty());
+        assign(&mut app, 0, TAB, 0x2b);
+        click(&mut app, "Remove");
+        assert!(app.via_edits.plan.is_empty());
+        edit(&mut app, via::Edit::Apply);
+        assert!(app.job.is_none(), "nothing to apply");
+        // A plan for a layer that is gone is dropped.
+        assign(&mut app, 3, TAB, 0x2b);
+        let mut state = via_state();
+        state.layers.truncate(1);
+        state.knob.as_mut().unwrap().truncate(1);
+        let _ = app.update(Message::ViaLoaded(Ok(state)));
+        assert!(app.via_edits.plan.is_empty() && ui(&app).find("Planned changes").is_ok());
+    }
+
+    #[test]
+    fn if68_lighting_applies_and_undoes() {
+        let dev = FakeVia::new();
+        let mut app = on_if68(&dev);
+        click(&mut app, "Lighting");
+        assert!(ui(&app).find("Apply lighting").is_err(), "nothing picked yet");
+        edit(&mut app, via::Edit::Effect("breathing"));
+        edit(&mut app, via::Edit::Brightness(90));
+        click(&mut app, "Purple");
+        let via::Tweaks { effect, brightness, speed, color } = app.via_edits.light.clone();
+        assert_eq!((effect, brightness, speed, color), (Some(5), Some(90), None, Some((183, 162))));
+        click(&mut app, "Apply lighting");
+        let change = gk68::live_via::Change { keys: vec![], effect, brightness, speed, color };
+        drive_via(&mut app, &dev, Order::ViaLights(change), |_| panic!("no phrase for lighting"));
+        assert!(matches!(app.outcome, Some(Ok(_))), "{:?}", app.outcome);
+        let light = gk68::via::Lighting { brightness: 90, effect: 5, speed: 99, hue: 183, saturation: 162 };
+        assert_eq!(dev.state(), gk68::via::State { lighting: Ok(light), ..via_state() });
+        let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
+        assert!(app.via_edits.light == via::Tweaks::default());
+        assert!(ui(&app).find("This is what the board shows now.").is_ok());
+        let backup = app.undo[0].clone();
+        click(&mut app, "Undo last change");
+        drive_via(&mut app, &dev, Order::Restore(backup), |_| panic!());
+        assert_eq!(dev.state(), via_state());
+    }
+
+    #[test]
+    fn undo_stays_with_the_keyboard_on_display() {
+        let dev = FakeVia::new();
+        let mut app = on_if68(&dev);
+        let backup = |kind, path: &str| Backup { kind, path: path.into() };
+        app.undo = vec![backup(Kind::ViaLights, "via"), backup(Kind::Keys, "gk")];
+        app.outcome = Some(Ok("test"));
+        assert!(ui(&app).find("Old keys, knob and lighting saved in via").is_ok());
+        click(&mut app, "Undo last change");
+        assert_eq!(app.job.as_ref().unwrap().kind, Kind::ViaLights);
+        let _ = app.update(Message::Writer(Event::Done(Ok(()))));
+        assert_eq!(app.undo, [backup(Kind::Keys, "gk")]);
+        let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
+        let _ = app.update(Message::Undo);
+        assert!(app.job.is_none(), "the other backup is not for this keyboard");
+
+        // Orders that reach the wrong writer change nothing.
+        let mut app = on_if68(&dev);
+        assign(&mut app, 0, TAB, 0x2b);
+        let order = planned_order(&app);
+        click(&mut app, "Apply to keyboard");
+        let gk = fake();
+        drive(&mut app, &gk, order, |_| panic!());
+        assert!(matches!(&app.outcome, Some(Err(e)) if e.contains("other keyboard")));
+        let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
+        click(&mut app, "Apply to keyboard");
+        drive_via(&mut app, &dev, Order::Debounce(5), |_| panic!());
+        assert!(matches!(&app.outcome, Some(Err(e)) if e.contains("other keyboard")));
+        assert!(gk.writes() == 0 && dev.writes() == 0);
     }
 
     #[test]
@@ -1472,15 +1735,33 @@ mod tests {
     }
 
     /// Runs the job the window just started, but against the fake.
-    fn drive(app: &mut App, dev: &Fake, order: Order, mut at_ask: impl FnMut(&mut App)) {
+    fn drive(app: &mut App, dev: &Fake, order: Order, at_ask: impl FnMut(&mut App)) {
+        let dev = dev.clone();
+        drive_with(app, at_ask, move |path, events, answers, tick| {
+            writer::run(|| Ok(dev), order, |_: &str| Ok(path), events, answers, |_| (), tick);
+        });
+    }
+
+    fn drive_via(app: &mut App, dev: &FakeVia, order: Order, at_ask: impl FnMut(&mut App)) {
+        let dev = dev.clone();
+        drive_with(app, at_ask, move |path, events, answers, tick| {
+            writer::run_via(|| Ok(dev), order, |_: &str| Ok(path), events, answers, |_| (), tick);
+        });
+    }
+
+    fn drive_with(
+        app: &mut App,
+        mut at_ask: impl FnMut(&mut App),
+        run: impl FnOnce(String, &UnboundedSender<Event>, &Receiver<bool>, Duration) + Send + 'static,
+    ) {
         let (answer, answers) = channel();
         app.job.as_mut().expect("no job started").answer = answer;
         let (events, stream) = unbounded();
-        let (dev, path) = (dev.clone(), temp_path());
+        let path = temp_path();
         let backup = path.clone();
         let worker = std::thread::spawn(move || {
             let tick = Duration::from_millis(20);
-            writer::run(|| Ok(dev), order, |_: &str| Ok(backup), &events, &answers, |_| (), tick);
+            run(backup, &events, &answers, tick);
         });
         for event in block_on_stream(stream) {
             let ask = matches!(event, Event::Ask(_));
@@ -1992,9 +2273,17 @@ mod tests {
         let _ = app.update(Message::ViaLoaded(via::read().or_else(|_| Ok(via_state()))));
         for (n, name) in ["if68", "if68-mac", "if68-fn"].iter().enumerate() {
             let _ = app.update(Message::ShowLayer(n));
-            let _ = app.update(Message::SelectPlace((1, 5)));
+            let _ = app.update(Message::SelectPlace(via::Place::Key((1, 5))));
             draw(&app, name);
         }
+        for (place, code) in [(via::Place::Key((2, 0)), 0x29), (via::Place::Turn { clockwise: true }, 0xae)] {
+            assign(&mut app, 0, place, code);
+        }
+        draw(&app, "if68-plan");
+        edit(&mut app, via::Edit::Brightness(120));
+        edit(&mut app, via::Edit::Effect("breathing"));
+        edit(&mut app, via::Edit::ShowLighting);
+        draw(&app, "if68-light");
         let _ = app.update(Message::Use(Keyboard::Gk68));
         let mut main = BASE.to_vec();
         (main[86], main[87], main[88]) = (0x4a00, 0x4d00, 0x4c00);

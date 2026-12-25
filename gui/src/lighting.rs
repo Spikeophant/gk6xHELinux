@@ -10,7 +10,7 @@ use iced::widget::{button, column, row, space, text, text_input};
 use iced::{Center, Color, Element};
 use std::path::Path;
 
-const SWATCHES: [(&str, Color); 8] = [
+pub const SWATCHES: [(&str, Color); 8] = [
     ("Purple", PURPLE),
     ("Lilac", LILAC),
     ("Orchid", ORCHID),

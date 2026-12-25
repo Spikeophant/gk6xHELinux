@@ -128,9 +128,14 @@ retired; use `switch-all`.
 
 ## Yunzii IF68
 
-`gk68 if68-read` and the IF68 button in the window show the keys, knob and
-lighting of a wired Yunzii IF68 over VIA. They only read. `gk68 if68-test --write` makes three small
-changes and undoes them. `gk68 if68-restore FILE` puts a backup back. Close VIA in the browser first.
+The IF68 button in the window shows and changes the keys, knob and lighting of a
+wired Yunzii IF68 over VIA. Every change is saved first, read back in full, and
+undone if anything is off. Changes to the Windows or Mac keys also need a typed
+phrase. Undo puts back the keys, knob and lighting together. Enter and Fn stay
+as they are. Close VIA in the browser first.
+
+`gk68 if68-read` only reads. `gk68 if68-test --write` makes three small changes
+and undoes them. `gk68 if68-restore FILE` puts a backup back.
 
 ## Limits
 
