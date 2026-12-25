@@ -68,6 +68,7 @@ with evidence, distinguishing vendor code from actual wired observations.
   a phrase is typed. semitek-fn (21, 31, 0b 04) does so for its Fn combos, never Fn
   with Q, W, E or R, which change the layer. semitek-layer FILE (also 25) replaces keys, Fn
   combos and macros of layer 3 together. Macros play once, and errors never show them.
+  gk68-notify lights --keys FILE sends keys to the driver layer (16 01, 16 02), RAM only.
   Never send 04 02 or 04 04, they clear counters. Key press packets (15, 18) are never
   shown. The owner approved on 2026-12-25 writing the saved
   layers of the GK64 without a backup, since no way to read them is known. The

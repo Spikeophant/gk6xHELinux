@@ -1,6 +1,6 @@
 //! Live lighting on the driver layer, which GK6X says works only while a
 //! program is connected. Sends nothing that is known to change a saved layer.
-use super::remap::{KeyBlock, Map};
+use super::remap::{KeyBlock, LiveKeys, Map};
 use super::saved::Block;
 use super::{Link, identify, packet_crc};
 use crate::{Page, Result, hex};
@@ -56,6 +56,8 @@ pub enum Write {
     /// Erases the keys, Fn combos or macros of layer 3, so they are the built-in ones.
     EraseKeys(Map),
     StoreKeys(KeyBlock),
+    /// Keys of the driver layer, gone when that ends. Not stored.
+    LiveKeys(KeyBlock),
 }
 
 impl Write {
@@ -72,6 +74,9 @@ impl Write {
             Write::EraseLighting => [0x21, LAYER3],
             Write::StoreLighting(_) => [0x27, LAYER3],
             Write::EraseKeys(_) => [0x21, LAYER3],
+            Write::LiveKeys(KeyBlock { map: Map::Plain, .. }) => [0x16, 1],
+            Write::LiveKeys(KeyBlock { map: Map::Fn, .. }) => [0x16, 2],
+            Write::LiveKeys(_) => return Err(Error::other("The driver layer holds no macros")),
             Write::StoreKeys(KeyBlock { map: Map::Plain, .. }) => [0x22, LAYER3],
             Write::StoreKeys(KeyBlock { map: Map::Fn, .. }) => [0x31, LAYER3],
             Write::StoreKeys(KeyBlock { map: Map::Macros, .. }) => [0x25, LAYER3],
@@ -96,6 +101,11 @@ impl Write {
             page[2..4].copy_from_slice(&block.offset.to_le_bytes());
             // Not at 5, as it is for lighting.
             page[4] = block.size;
+            page[8..].copy_from_slice(&block.data);
+        }
+        if let Write::LiveKeys(block) = self {
+            page[2..4].copy_from_slice(&block.offset.to_le_bytes());
+            page[5] = block.size;
             page[8..].copy_from_slice(&block.data);
         }
         if let Write::StoreLighting(block) = self {
@@ -127,7 +137,7 @@ impl Write {
         Duration::from_millis(match self {
             Write::EraseLighting | Write::EraseKeys(_) => 5000,
             Write::Base | Write::Driver | Write::Layer3 | Write::Ping | Write::StoreLighting(_) | Write::StoreKeys(_) => 1000,
-            Write::Live => 250,
+            Write::Live | Write::LiveKeys(_) => 250,
             Write::Light { .. } | Write::Show => 120,
         })
     }
@@ -362,10 +372,14 @@ fn stream_to(
     pause: impl Fn(Duration),
     clock: impl Fn() -> Duration,
     wanted: impl Fn() -> bool,
+    keys: &LiveKeys,
     mut next: impl FnMut() -> Next,
 ) -> Result<Ended> {
     let mut ended = Ended::Stopped;
     with_lights(dev, pause, &mut std::io::sink(), |lights, _| {
+        for &block in &keys.blocks {
+            lights.paint(Write::LiveKeys(block))?;
+        }
         let mut last = clock();
         ended = loop {
             if wanted() {
@@ -395,11 +409,12 @@ fn stream_to(
     Ok(ended)
 }
 
-/// Lights the keyboard with what `next` gives, which has to be quick.
-pub fn stream(next: impl FnMut() -> Next) -> Result<Ended> {
+/// Lights the keyboard with what `next` gives, which has to be quick. `keys` work
+/// meanwhile, since the driver layer does not have those of the other layers.
+pub fn stream(keys: &LiveKeys, next: impl FnMut() -> Next) -> Result<Ended> {
     let mut dev = super::Device::open()?;
     let uptime = crate::screen::uptime;
-    stream_to(&mut dev, std::thread::sleep, uptime, super::is_wanted, next)
+    stream_to(&mut dev, std::thread::sleep, uptime, super::is_wanted, keys, next)
 }
 
 pub(super) fn known(dev: &mut impl Port) -> Result<()> {
@@ -475,7 +490,7 @@ pub(super) mod fake {
             }
             let mut page = what.request()?;
             match page[0] {
-                0x1a => page[2] = u8::from(!self.refuse),
+                0x1a | 0x16 => page[2] = u8::from(!self.refuse),
                 0x21 => page[1] = 0,
                 0x27 => page[1] = u8::from(!self.refuse),
                 0x22 | 0x25 | 0x31 => page[1] = u8::from(self.refuse),
@@ -598,12 +613,13 @@ mod tests {
     /// Runs with a clock that `jump` moves on once more at that tick.
     fn streamed(board: &mut Board, jump: Option<u32>, want: u32, stop: u32) -> Result<Ended> {
         let (time, ticks) = (Cell::new(Duration::ZERO), Cell::new(0));
+        let keys = super::super::remap::Change::keys(false, &["caps=esc".into()]).unwrap().live();
         let pause = |step| time.set(time.get() + step);
         let clock = || {
             let sleep = if jump.is_some_and(|at| ticks.get() >= at) { 60 } else { 0 };
             time.get() + Duration::from_secs(sleep)
         };
-        stream_to(board, pause, clock, || ticks.get() == want, || {
+        stream_to(board, pause, clock, || ticks.get() == want, &keys, || {
             ticks.set(ticks.get() + 1);
             match ticks.get() {
                 1 => Next::Show([CYAN; LIGHTS]),
@@ -621,6 +637,9 @@ mod tests {
             let mut board = Board { model: 9, ..Default::default() };
             assert_eq!(streamed(&mut board, jump, want, stop).unwrap(), ended);
             assert_eq!(board.sent.last(), Some(&Write::Base), "{ended:?}");
+            // All keys at once, on the driver layer and before the first picture.
+            let keys: Vec<_> = (0..board.sent.len()).filter(|&n| matches!(board.sent[n], Write::LiveKeys(_))).collect();
+            assert!(keys == (13..21).collect::<Vec<_>>() && board.sent[1] == Write::Driver, "{keys:?}");
             // Dark at the start, the picture, dark at the end.
             assert_eq!(board.sent.iter().filter(|w| **w == Write::Show).count(), 3);
         }

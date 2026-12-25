@@ -101,20 +101,29 @@ fn main() -> io::Result<()> {
                 Some(_) => Err(Error::other(format!("busctl failed: {status}"))),
             }
         }
-        ["lights"] | ["lights", _] => {
+        ["lights", ref rest @ ..] => {
+            let (theme, layer) = lights::arguments(rest)
+                .ok_or_else(|| Error::other("Usage: gk68-notify lights [THEME_FILE] [--keys LAYER_FILE]"))?;
             let _only = gk68::claim_lights()?;
-            let theme = lights::theme(args.get(1).copied())?;
+            let theme = lights::theme(theme)?;
+            let keys = lights::keys(layer)?;
             // SIGHUP, SIGINT and SIGTERM. The handler only stores to an atomic.
             for number in [1, 2, 15] {
                 unsafe { signal(number, stop as extern "C" fn(c_int) as usize) };
             }
             let (mut busctl, messages) = watch::listen(Some)?;
             println!("Lighting the keyboard with {}. Ctrl+C ends this.", theme.name());
+            if let Some(file) = layer {
+                println!("Using the keys and Fn combos of {file} meanwhile.");
+            }
+            if keys.without_macro > 0 {
+                println!("{} macro keys do not work while the lights are on.", keys.without_macro);
+            }
             let over = || STOP.load(Ordering::Relaxed);
             let mut lights = lights::Lights::new(&theme, messages);
             let connect = || {
                 lights.again();
-                gk68::semitek::light::stream(|| {
+                gk68::semitek::light::stream(&keys, || {
                     if over() { gk68::semitek::light::Next::Stop } else { lights.next(std::time::Instant::now()) }
                 })
             };
@@ -140,7 +149,7 @@ fn main() -> io::Result<()> {
             save(file, size, &page::sample(&mut fonts(), &message(app, title, body), size)?)
         }
         _ => Err(Error::other(
-            "Usage: gk68-notify page [APP...] | watch [APP...] | lights [THEME_FILE] | names | send APP TITLE BODY | preview NEW_FILE.ppm APP TITLE BODY | preview-page NEW_FILE.ppm APP TITLE BODY",
+            "Usage: gk68-notify page [APP...] | watch [APP...] | lights [THEME_FILE] [--keys LAYER_FILE] | names | send APP TITLE BODY | preview NEW_FILE.ppm APP TITLE BODY | preview-page NEW_FILE.ppm APP TITLE BODY",
         )),
     }
 }

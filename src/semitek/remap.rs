@@ -159,6 +159,32 @@ impl Change {
     }
 }
 
+/// Keys and Fn combos for the driver layer, which holds them only while it is on.
+#[derive(Default)]
+pub struct LiveKeys {
+    pub(super) blocks: Vec<KeyBlock>,
+    /// Keys that would play a macro. There the computer has to do that, so they
+    /// keep their built-in function.
+    pub without_macro: usize,
+}
+
+impl Change {
+    pub fn live(&self) -> LiveKeys {
+        let mut out = LiveKeys::default();
+        for (map, table) in self.tables.iter().filter(|t| t.0 != Map::Macros) {
+            let mut table = table.clone();
+            for key in table.as_chunks_mut::<4>().0 {
+                if u32::from_le_bytes(*key) >> 16 == 0x0a01 {
+                    *key = BUILT_IN.to_le_bytes();
+                    out.without_macro += 1;
+                }
+            }
+            out.blocks.extend(blocks(*map, &table));
+        }
+        out
+    }
+}
+
 fn blocks(map: Map, table: &[u8]) -> impl Iterator<Item = KeyBlock> {
     table.chunks(CHUNK).enumerate().map(move |(n, part)| {
         let mut data = [0; CHUNK];
@@ -315,6 +341,29 @@ mod tests {
                 Write::EraseKeys(Map::Plain), Write::EraseKeys(Map::Fn), Write::EraseKeys(Map::Macros), Write::Base,
             ]);
         }
+    }
+
+    #[test]
+    fn live_keys_have_no_macros() {
+        let file = serde_json::from_str(include_str!("../../layers/gk64-example.json")).unwrap();
+        let live = Change::layer(&file).unwrap().live();
+        assert_eq!((live.blocks.len(), live.without_macro), (16, 2));
+        let mut set = vec![];
+        for block in &live.blocks {
+            let page = Write::LiveKeys(*block).request().unwrap();
+            assert_eq!((page[0], page[4], page[5]), (0x16, 0, 56));
+            assert!([1, 2].contains(&page[1]));
+            for (n, key) in page[8..].as_chunks::<4>().0.iter().enumerate() {
+                if *key != [255; 4] {
+                    set.push((page[1], usize::from(page[2]) / 4 + usize::from(page[3]) * 64 + n, *key));
+                }
+            }
+        }
+        // Fn+M is mute, and Caps Lock is Escape.
+        assert_eq!(set, [(2, 22, [0xe2, 0, 0, 3]), (1, 62, [0, 0x29, 0, 2])]);
+        let change = Change::layer(&file).unwrap();
+        let one = blocks(Map::Macros, &change.tables[0].1).next().unwrap();
+        assert!(Write::LiveKeys(one).request().is_err());
     }
 
     #[test]

@@ -6,6 +6,7 @@ use gk68::rgb::for_leds;
 use gk68::screen::Moment;
 use gk68::semitek::keys::{places, themed};
 use gk68::semitek::light::{Ended, Next, Picture};
+use gk68::semitek::remap::{Change, LiveKeys};
 use gk68::theme::{Rgb, Theme};
 use std::io::{Result, Write};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -16,6 +17,26 @@ const CYBERPASTEL: &str = include_str!("../../themes/cyberpastel.json");
 pub fn theme(file: Option<&str>) -> Result<Theme> {
     let text = file.map_or(Ok(CYBERPASTEL.into()), std::fs::read_to_string)?;
     Theme::parse(&serde_json::from_str(&text)?)
+}
+
+/// `[THEME_FILE] [--keys LAYER_FILE]`
+pub fn arguments<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<&'a str>)> {
+    let file = |name: &&str| !name.starts_with('-');
+    match args {
+        [] => Some((None, None)),
+        [theme] if file(theme) => Some((Some(theme), None)),
+        ["--keys", keys] => Some((None, Some(keys))),
+        [theme, "--keys", keys] if file(theme) => Some((Some(theme), Some(keys))),
+        _ => None,
+    }
+}
+
+/// The keys of a layer file, to use while the lights are on.
+pub fn keys(file: Option<&str>) -> Result<LiveKeys> {
+    let Some(file) = file else {
+        return Ok(LiveKeys::default());
+    };
+    Ok(Change::layer(&serde_json::from_str(&std::fs::read_to_string(file)?)?)?.live())
 }
 
 /// By then a ripple has left the keyboard.
@@ -236,6 +257,17 @@ mod tests {
         run(connect, &|| false, |time| slept.set(slept.get() + time), &mut out);
         assert_eq!((calls.get(), slept.get()), (5, Duration::from_secs(13)));
         assert_eq!(String::from_utf8(out).unwrap().matches("unplugged").count(), 1);
+    }
+
+    #[test]
+    fn arguments_of_lights() {
+        assert_eq!(arguments(&[]), Some((None, None)));
+        assert_eq!(arguments(&["a"]), Some((Some("a"), None)));
+        assert_eq!(arguments(&["--keys", "b"]), Some((None, Some("b"))));
+        assert_eq!(arguments(&["a", "--keys", "b"]), Some((Some("a"), Some("b"))));
+        for bad in [&["--keys"][..], &["a", "b"], &["--key", "b"], &["a", "--keys"], &["--keys", "b", "a"]] {
+            assert_eq!(arguments(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
