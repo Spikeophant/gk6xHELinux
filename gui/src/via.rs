@@ -2,7 +2,7 @@
 //! undoes them, started by `App::write` like every other change.
 use crate::lighting::SWATCHES;
 use crate::writer::Order;
-use crate::{App, ERROR, Keyboard, MUTED, Message, ORCHID, PANEL, PURPLE, EDGE, RAISED, SCALE, TEXT};
+use crate::{App, ERROR, MUTED, Message, ORCHID, PANEL, PURPLE, EDGE, RAISED, SCALE, TEXT};
 use crate::{board, card, chip_button, face, heading, hint, note, panel, plain, primary, swatch};
 use gk68::if68::IF68;
 use gk68::live_via::{Change, Spot, choices};
@@ -237,16 +237,6 @@ pub enum Status {
 pub fn read() -> Result<State, String> {
     let read = || via::read(&mut via::Device::open(&IF68)?, &IF68);
     read().map_err(|e: std::io::Error| e.to_string())
-}
-
-/// The first that is plugged in.
-pub fn first() -> Keyboard {
-    match () {
-        _ if gk68::discover().is_ok() => Keyboard::Gk68,
-        _ if via::attached(&IF68) => Keyboard::If68,
-        _ if gk68::semitek::attached() => Keyboard::Gk64,
-        _ => Keyboard::Gk68,
-    }
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {

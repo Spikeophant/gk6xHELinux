@@ -48,6 +48,44 @@ enum Keyboard {
     Gk64,
 }
 
+impl Keyboard {
+    fn name(self) -> &'static str {
+        match self {
+            Keyboard::Gk68 => "GK68",
+            Keyboard::If68 => "IF68",
+            Keyboard::Gk64 => "GK64",
+        }
+    }
+}
+
+/// All that are plugged in. Only looks at what Linux lists, not at the keyboards.
+fn plugged() -> Vec<Keyboard> {
+    let there = |keyboard: &Keyboard| match keyboard {
+        Keyboard::Gk68 => gk68::discover().is_ok(),
+        Keyboard::If68 => gk68::via::attached(&gk68::if68::IF68),
+        Keyboard::Gk64 => gk68::semitek::attached(),
+    };
+    [Keyboard::Gk68, Keyboard::If68, Keyboard::Gk64].into_iter().filter(there).collect()
+}
+
+/// What is plugged in, every second. Only once it is the same twice, since a new
+/// one cannot be opened right away.
+fn watch() -> impl iced::futures::Stream<Item = Message> {
+    let (events, stream) = iced::futures::channel::mpsc::unbounded();
+    std::thread::spawn(move || {
+        let mut last = plugged();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let now = plugged();
+            if now == last && events.unbounded_send(Message::Seen(now.clone())).is_err() {
+                break;
+            }
+            last = now;
+        }
+    });
+    stream
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum View {
     Main,
@@ -116,8 +154,10 @@ struct Job {
 
 struct App {
     /// The one on display. The rest of this struct is about the GK68, except
-    /// the six fields after this one.
+    /// the seven fields after this one.
     keyboard: Keyboard,
+    /// The one on display first, then others, which are only mentioned.
+    plugged: Vec<Keyboard>,
     gk64: gk64::Status,
     gk64_edits: gk64::Edits,
     via: via::Status,
@@ -150,7 +190,10 @@ struct App {
 #[derive(Clone, Debug)]
 enum Message {
     Read,
-    Use(Keyboard),
+    /// What is plugged in, looked up for a new read.
+    Plugged(Vec<Keyboard>),
+    /// The same, while nothing was asked.
+    Seen(Vec<Keyboard>),
     ViaLoaded(Result<gk68::via::State, String>),
     ShowLayer(usize),
     SelectPlace(via::Place),
@@ -202,6 +245,7 @@ impl App {
     fn new(status: Status) -> Self {
         Self {
             keyboard: Keyboard::Gk68,
+            plugged: vec![Keyboard::Gk68],
             gk64: gk64::Status::Reading,
             gk64_edits: gk64::Edits::new(None),
             via: via::Status::Reading,
@@ -231,7 +275,8 @@ impl App {
         let dir = std::env::home_dir().map(|home| home.join(".config/gk68"));
         app.themes = lighting::themes(dir.as_ref().map(|dir| dir.join("themes")).as_deref());
         app.gk64_edits = gk64::Edits::new(dir.map(|dir| dir.join("layers")).as_deref());
-        app.keyboard = via::first();
+        app.plugged = plugged();
+        app.keyboard = app.plugged.first().copied().unwrap_or(app.keyboard);
         (app, Task::done(Message::Read))
     }
 
@@ -360,34 +405,49 @@ impl App {
         if self.job.is_some() && !about_write {
             return Task::none();
         }
+        // Comes by itself, so it must not take back a question.
+        if let (Message::Seen(list), false) = (&message, self.reading())
+            && self.sorted(list.clone()) == self.plugged
+        {
+            return Task::none();
+        }
         // Anything else in between takes the question back.
         let asked = self.asked_paint.take();
         if !matches!(message, Message::Copy) {
             self.copied = false;
         }
         match message {
-            Message::Read if self.keyboard == Keyboard::If68 => {
-                self.via = via::Status::Reading;
-                return Task::perform(async { via::read() }, Message::ViaLoaded);
+            // Looks first, since it may be another one now.
+            Message::Read => {
+                self.plugged = vec![self.keyboard];
+                self.set_reading();
+                return Task::perform(async { plugged() }, Message::Plugged);
             }
-            Message::Read if self.keyboard == Keyboard::Gk64 => {
-                self.gk64 = gk64::Status::Reading;
-                return Task::perform(async { gk64::read() }, Message::Gk64Loaded);
+            Message::Plugged(list) => {
+                self.plugged = self.sorted(list);
+                let Some(&keyboard) = self.plugged.first() else {
+                    return Task::none();
+                };
+                if keyboard != self.keyboard {
+                    self.keyboard = keyboard;
+                    self.outcome = None;
+                }
+                self.set_reading();
+                return match keyboard {
+                    Keyboard::Gk68 => Task::perform(async { read_board() }, Message::Loaded),
+                    Keyboard::If68 => Task::perform(async { via::read() }, Message::ViaLoaded),
+                    Keyboard::Gk64 => Task::perform(async { gk64::read() }, Message::Gk64Loaded),
+                };
             }
             // Never while a read runs, so no two can overlap.
-            Message::Use(keyboard) if keyboard != self.keyboard && !self.reading() => {
-                self.keyboard = keyboard;
-                self.outcome = None;
-                let ready = match keyboard {
-                    Keyboard::Gk68 => matches!(self.status, Status::Ready(_)),
-                    Keyboard::If68 => matches!(self.via, via::Status::Ready(_)),
-                    Keyboard::Gk64 => matches!(self.gk64, gk64::Status::Ready(_)),
-                };
-                if !ready {
+            Message::Seen(list) if !self.reading() => {
+                let list = self.sorted(list);
+                if list.first() != self.plugged.first() {
                     return self.update(Message::Read);
                 }
+                self.plugged = list;
             }
-            Message::Use(_) => {}
+            Message::Seen(_) => {}
             Message::ViaLoaded(Ok(state)) => {
                 self.via_edits.drop_done(&state);
                 self.via = via::Status::Ready(state);
@@ -412,10 +472,6 @@ impl App {
                 if let Some(order) = via::update(self, edit) {
                     return self.write(order);
                 }
-            }
-            Message::Read => {
-                self.status = Status::Reading;
-                return Task::perform(async { read_board() }, Message::Loaded);
             }
             Message::Loaded(Ok(board)) => {
                 // Drop plans the board already has, such as after key-set ran.
@@ -605,9 +661,23 @@ impl App {
         self.undo.iter().rposition(|backup| backup.kind.keyboard() == self.keyboard)
     }
 
+    /// Stays with the one on display while it is there.
+    fn sorted(&self, mut list: Vec<Keyboard>) -> Vec<Keyboard> {
+        list.sort_by_key(|&keyboard| keyboard != self.keyboard);
+        list
+    }
+
+    fn set_reading(&mut self) {
+        match self.keyboard {
+            Keyboard::Gk68 => self.status = Status::Reading,
+            Keyboard::If68 => self.via = via::Status::Reading,
+            Keyboard::Gk64 => self.gk64 = gk64::Status::Reading,
+        }
+    }
+
     /// Whether the keyboard on display is being read.
     fn reading(&self) -> bool {
-        match self.keyboard {
+        !self.plugged.is_empty() && match self.keyboard {
             Keyboard::Gk68 => matches!(self.status, Status::Reading),
             Keyboard::If68 => matches!(self.via, via::Status::Reading),
             Keyboard::Gk64 => matches!(self.gk64, gk64::Status::Reading),
@@ -660,30 +730,27 @@ impl App {
         let (dot, state) = match () {
             _ if self.job.is_some() => (ORCHID, "Writing to the keyboard"),
             _ if reading => (LILAC, "Reading the keyboard..."),
+            _ if self.plugged.is_empty() => (MUTED, "No keyboard found"),
             _ if failed => (ERROR, "Not connected"),
             _ if self.keyboard == Keyboard::Gk64 => (SUCCESS, "Connected"),
             _ => (SUCCESS, "Connected, showing what the board holds"),
         };
-        let pick = |name, keyboard| {
-            let on = self.keyboard == keyboard;
-            button(text(name).size(20).color(if on { LILAC } else { MUTED }))
-                .padding([4, 12])
-                .style(move |_, _| face(if on { RAISED } else { BG }, if on { EDGE } else { BG }, 1.0, TEXT))
-                .on_press(Message::Use(keyboard))
-        };
-        let header = row![
-            pick("GK68", Keyboard::Gk68),
-            pick("IF68", Keyboard::If68),
-            pick("GK64", Keyboard::Gk64),
-            text("●").size(14).color(dot),
-            text(state).size(14).color(MUTED),
-            space::horizontal(),
+        let name = self.plugged.first().map(|keyboard| text(keyboard.name()).size(20).color(LILAC));
+        let header = row![]
+        .push(name)
+        .extend([
+            text("●").size(14).color(dot).into(),
+            text(state).size(14).color(MUTED).into(),
+            space::horizontal().into(),
             plain("Read again", (!reading && self.job.is_none()).then_some(Message::Read)),
-        ]
+        ])
         .spacing(10)
         .align_y(Center);
         let body = match &self.status {
             _ if let Some(job) = &self.job => writing(job),
+            _ if self.plugged.is_empty() => {
+                note("Plug in a GK68, IF68 or GK64 by USB. It shows up here by itself.", MUTED)
+            }
             _ if self.keyboard == Keyboard::If68 => via::view(self),
             _ if self.keyboard == Keyboard::Gk64 => gk64::view(self),
             Status::Reading => note("This takes a few seconds. Nothing is written.", MUTED),
@@ -694,6 +761,13 @@ impl App {
             Status::Ready(board) => self.board(board),
         };
         let mut page = column![header].spacing(18);
+        if let [shown, others @ ..] = &self.plugged[..]
+            && !others.is_empty()
+        {
+            let others = others.iter().map(|other| other.name()).collect::<Vec<_>>().join(" and ");
+            let words = format!("Also plugged in: {others}. To use another one, unplug the {}.", shown.name());
+            page = page.push(text(words).size(13).color(MUTED));
+        }
         if let (Some(result), None) = (&self.outcome, &self.job) {
             page = page.push(self.result(result, reading));
         }
@@ -720,7 +794,7 @@ impl App {
             };
             out = out.push(
                 row![
-                    plain("Undo last change", (!reading).then_some(Message::Undo)),
+                    plain("Undo last change", (!reading && !self.plugged.is_empty()).then_some(Message::Undo)),
                     text(format!("Old {what} saved in {path}")).size(12).color(MUTED),
                 ]
                 .spacing(12)
@@ -963,11 +1037,7 @@ fn writing(job: &Job) -> Element<'_, Message> {
     let Some(phrase) = job.ask.filter(|_| !job.answered) else {
         return card(out.push(hint(busy)));
     };
-    let name = match job.kind.keyboard() {
-        Keyboard::Gk68 => "GK68",
-        Keyboard::If68 => "IF68",
-        Keyboard::Gk64 => "GK64",
-    };
+    let name = job.kind.keyboard().name();
     let ask = format!("The change is live. To keep it, type this on the {name}, then Enter:");
     let say = if job.wrong { "That does not match. Try again." } else { "" };
     card(
@@ -1075,7 +1145,10 @@ fn main() -> iced::Result {
         .window_size((1130.0, 860.0))
         // Closing goes through update, so a pending change is undone first.
         .exit_on_close_request(false)
-        .subscription(|_: &App| window::close_requests().map(|_| Message::Close))
+        .subscription(|_: &App| {
+            let close = window::close_requests().map(|_| Message::Close);
+            iced::Subscription::batch([close, iced::Subscription::run(watch)])
+        })
         .run();
     writer::finish();
     result
@@ -1131,6 +1204,12 @@ mod tests {
 
     fn ui(app: &App) -> Simulator<'_, Message> {
         Simulator::with_size(iced::Settings::default(), (1130.0, 800.0), app.view())
+    }
+
+    /// As after a read that found these.
+    fn plug(app: &mut App, keyboards: &[Keyboard]) {
+        app.keyboard = keyboards[0];
+        let _ = app.update(Message::Plugged(keyboards.into()));
     }
 
     fn click(app: &mut App, label: &str) {
@@ -1322,7 +1401,7 @@ mod tests {
     #[test]
     fn the_if68_shows_its_layers_knob_and_lighting() {
         let mut app = ready();
-        click(&mut app, "IF68");
+        plug(&mut app, &[Keyboard::If68]);
         assert!(app.reading() && ui(&app).find("Reading. Nothing is written.").is_ok());
         let _ = app.update(Message::ViaLoaded(Ok(via_state())));
         for words in ["Volume down", "Knob press"] {
@@ -1339,10 +1418,11 @@ mod tests {
         assert!(app.place == Some(via::Place::Key((0, 0))) && ui(&app).find("0x0035").is_ok());
         // Nothing is planned, and the GK68 is as it was.
         assert!(ui(&app).find("Apply to keyboard").is_err() && app.job.is_none());
-        click(&mut app, "GK68");
-        assert!(matches!(app.status, Status::Ready(_)) && ui(&app).find("Fn (Mac)").is_ok());
+        plug(&mut app, &[Keyboard::Gk68]);
+        let _ = app.update(loaded(BASE.to_vec()));
+        assert!(ui(&app).find("Fn (Mac)").is_ok());
         // Fewer layers than the one on display.
-        click(&mut app, "IF68");
+        plug(&mut app, &[Keyboard::If68]);
         let mut state = via_state();
         state.layers.truncate(1);
         state.knob = Err("no knob".into());
@@ -1432,7 +1512,7 @@ mod tests {
     /// The window on the IF68, as the fake holds it.
     fn on_if68(dev: &FakeVia) -> App {
         let mut app = ready();
-        click(&mut app, "IF68");
+        plug(&mut app, &[Keyboard::If68]);
         let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
         app
     }
@@ -1659,7 +1739,7 @@ mod tests {
 
     fn on_gk64(known: Option<Layer>) -> App {
         let mut app = ready();
-        click(&mut app, "GK64");
+        plug(&mut app, &[Keyboard::Gk64]);
         assert!(app.reading());
         let _ = app.update(gk64_state(known));
         app
@@ -1813,21 +1893,57 @@ mod tests {
     }
 
     #[test]
-    fn keyboards_do_not_switch_during_a_read_or_write() {
+    fn only_the_keyboard_that_is_plugged_in_shows() {
+        use Keyboard::*;
         let mut app = ready();
-        click(&mut app, "IF68");
-        click(&mut app, "GK68");
-        assert_eq!(app.keyboard, Keyboard::If68);
-        let _ = app.update(Message::ViaLoaded(Err("not found".into())));
-        assert!(ui(&app).find("Not connected").is_ok());
-        click(&mut app, "GK68");
-        assert_eq!(app.keyboard, Keyboard::Gk68);
-        // It was not read, so going back tries again.
-        click(&mut app, "IF68");
+        let shows = |app: &App, words: &str| ui(app).find(words).is_ok();
+        assert!(shows(&app, "GK68") && !shows(&app, "IF68") && !shows(&app, "GK64"));
+        // Others are mentioned and change nothing, even plans.
+        let _ = app.update(Message::Select(9));
+        let _ = app.update(Message::Assign(Choice(0x0500)));
+        let _ = app.update(Message::Seen(vec![Gk68, If68, Gk64]));
+        let words = "Also plugged in: IF68 and GK64. To use another one, unplug the GK68.";
+        assert!(!app.reading() && shows(&app, words) && app.planned().len() == 1);
+        // It stays on this one, wherever it is in the list.
+        let _ = app.update(Message::Seen(vec![Gk64, Gk68]));
+        assert!(app.keyboard == Gk68 && !app.reading());
+        // Unplugged, with another one still there. That one is looked up and read.
+        let _ = app.update(Message::Seen(vec![Gk64]));
         assert!(app.reading());
+        let _ = app.update(Message::Plugged(vec![Gk64]));
+        assert!(app.reading() && shows(&app, "GK64") && !shows(&app, "GK68"));
+        let _ = app.update(gk64_state(None));
+        // A second one that comes first in the list does not take over.
+        let _ = app.update(Message::Seen(vec![Gk68, Gk64]));
+        assert!(app.keyboard == Gk64 && !app.reading());
+
+        let _ = app.update(Message::Seen(vec![]));
+        let _ = app.update(Message::Plugged(vec![]));
+        assert!(!app.reading() && shows(&app, "No keyboard found") && !shows(&app, "GK64"));
+        let _ = app.update(Message::Seen(vec![]));
+        assert!(!app.reading());
+        click(&mut app, "Read again");
+        assert!(app.reading());
+        let _ = app.update(Message::Plugged(vec![]));
+        let _ = app.update(Message::Seen(vec![Gk68]));
+        let _ = app.update(Message::Plugged(vec![Gk68]));
+        let _ = app.update(loaded(BASE.to_vec()));
+        assert!(shows(&app, "GK68") && app.planned().len() == 1, "the plan waited");
+    }
+
+    #[test]
+    fn plugging_waits_for_a_read_or_write() {
+        let mut app = ready();
+        let _ = app.update(Message::AskPaint(Paint::CyberPastel));
+        let _ = app.update(Message::Seen(vec![Keyboard::Gk68]));
+        assert!(app.asked_paint.is_some(), "looking does not answer the question");
+        let _ = app.update(Message::Read);
+        let _ = app.update(Message::Seen(vec![Keyboard::If68]));
+        assert!(app.keyboard == Keyboard::Gk68 && app.plugged == [Keyboard::Gk68]);
         let (mut app, _) = applying();
-        click(&mut app, "IF68");
-        assert_eq!(app.keyboard, Keyboard::Gk68);
+        let _ = app.update(Message::Seen(vec![Keyboard::If68]));
+        let _ = app.update(Message::Plugged(vec![Keyboard::If68]));
+        assert!(app.job.is_some() && app.keyboard == Keyboard::Gk68);
     }
 
     #[test]
@@ -2547,7 +2663,7 @@ mod tests {
             assert!(shot.matches_image(format!("{dir}/{name}.png")).unwrap());
         };
         draw(&app, "keys");
-        let _ = app.update(Message::Use(Keyboard::If68));
+        plug(&mut app, &[Keyboard::If68]);
         let _ = app.update(Message::ViaLoaded(via::read().or_else(|_| Ok(via_state()))));
         for (n, name) in ["if68", "if68-mac", "if68-fn"].iter().enumerate() {
             let _ = app.update(Message::ShowLayer(n));
@@ -2562,9 +2678,11 @@ mod tests {
         edit(&mut app, via::Edit::Effect("breathing"));
         edit(&mut app, via::Edit::ShowLighting);
         draw(&app, "if68-light");
-        let _ = app.update(Message::Use(Keyboard::Gk64));
+        plug(&mut app, &[Keyboard::Gk64]);
         let _ = app.update(gk64_state(None));
         draw(&app, "gk64");
+        let _ = app.update(Message::Seen(vec![Keyboard::Gk64, Keyboard::If68]));
+        draw(&app, "two");
         let _ = app.update(Message::Gk64(gk64::Edit::Load(0)));
         let _ = app.update(Message::Gk64(gk64::Edit::Select(CAPS)));
         draw(&app, "gk64-plan");
@@ -2573,7 +2691,7 @@ mod tests {
             let _ = app.update(Message::Gk64(gk64::Edit::Theme(0)));
             draw(&app, &format!("gk64-{name}"));
         }
-        let _ = app.update(Message::Use(Keyboard::Gk68));
+        plug(&mut app, &[Keyboard::Gk68]);
         let mut main = BASE.to_vec();
         (main[86], main[87], main[88]) = (0x4a00, 0x4d00, 0x4c00);
         let _ = app.update(loaded(main));

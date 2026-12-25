@@ -75,7 +75,8 @@ gk68 theme themes/cyberpastel.json --slot 4
 
 ### Configure and recover
 
-The window provides key, Fn, lighting, theme and settings controls. The CLI
+The window provides key, Fn, lighting, theme and settings controls. It shows the keyboard
+that is plugged in. With several, it stays on one and names the others. The CLI
 examples below write to the keyboard. Setters save recovery data under
 `$XDG_STATE_HOME/gk68` or `~/.local/state/gk68` and print the corresponding
 restore command where applicable. Use the file printed by the setter.
@@ -138,7 +139,7 @@ be backed up. Obtain the owner's approval before using either command.
 
 ## Yunzii IF68
 
-Select IF68 in the window to edit keys, the knob and lighting over VIA.
+With the IF68 plugged in, use the window to edit keys, the knob and lighting over VIA.
 The writer saves the affected state, reads it back and undoes mismatches.
 Typing-layer changes require a typed confirmation. Enter and Fn remain locked.
 Close VIA in the browser first.
@@ -191,7 +192,7 @@ systemctl --user enable --now gk68-notify
 
 ### GK64 (Semitek, 1ea7:0907)
 
-Select GK64 in the window to put keys, Fn combos, macros and a theme on layer 3, and to
+With the GK64 plugged in, use the window to put keys, Fn combos, macros and a theme on layer 3, and to
 see how often each key was pressed. Fn+R changes to layer 3 and back. The base layer is
 never written. The keyboard cannot tell what a layer holds, so what was stored is kept in
 `~/.local/state/gk68/semitek-layer3.json`, also by the `semitek-keys`, `semitek-fn` and
