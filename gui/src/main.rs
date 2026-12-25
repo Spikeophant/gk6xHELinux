@@ -16,8 +16,8 @@ use gk68::theme::Theme as KeyTheme;
 use gk68::live_keymap::{Keys, STUCK, read_keys};
 use gk68::live_options::Change;
 use gk68::live_switch::{RESET_FAILED, Switches, same_typed};
-use iced::widget::{button, column, combo_box, container, row, scrollable, space, text, text_input};
-use iced::{Background, Border, Center, Color, Element, Fill, Task, Theme, border, clipboard, theme, window};
+use iced::widget::{button, column, combo_box, container, responsive, row, scrollable, space, text, text_input};
+use iced::{Background, Border, Center, Color, Element, Fill, Size, Task, Theme, border, clipboard, theme, window};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Sender, channel};
 use lighting::{Draft, Pick};
@@ -38,7 +38,6 @@ const CYAN: Color = iced::color!(0x64E1D2);
 const SUCCESS: Color = iced::color!(0x50DC78);
 const ERROR: Color = iced::color!(0xF06478);
 
-const SCALE: f32 = 1.3;
 const PHRASE_BOX: &str = "phrase";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -751,14 +750,14 @@ impl App {
             _ if self.plugged.is_empty() => {
                 note("Plug in a GK68, IF68 or GK64 by USB. It shows up here by itself.", MUTED)
             }
-            _ if self.keyboard == Keyboard::If68 => via::view(self),
-            _ if self.keyboard == Keyboard::Gk64 => gk64::view(self),
+            _ if self.keyboard == Keyboard::If68 => responsive(|room| via::view(self, room)).into(),
+            _ if self.keyboard == Keyboard::Gk64 => responsive(|room| gk64::view(self, room)).into(),
             Status::Reading => note("This takes a few seconds. Nothing is written.", MUTED),
             Status::Failed(e) => note(
                 format!("{e}\n\nPlug the keyboard in by USB, close qmk.top, then read again."),
                 ERROR,
             ),
-            Status::Ready(board) => self.board(board),
+            Status::Ready(board) => responsive(|room| self.board(board, room)).into(),
         };
         let mut page = column![header].spacing(18);
         if let [shown, others @ ..] = &self.plugged[..]
@@ -804,7 +803,7 @@ impl App {
         card(out)
     }
 
-    fn board<'a>(&'a self, Board { keys, lights, settings }: &'a Board) -> Element<'a, Message> {
+    fn board<'a>(&'a self, Board { keys, lights, settings }: &'a Board, room: Size) -> Element<'a, Message> {
         let tab = |label, view| {
             let on = self.view == view;
             let color = if on { TEXT } else { MUTED };
@@ -823,24 +822,23 @@ impl App {
         .spacing(8);
         if self.view == View::Settings {
             let page = column![tabs, settings::view(self, settings)].spacing(14);
-            return scrollable(page.padding(iced::Padding::ZERO.right(16))).into();
+            return scrollable(page.padding(iced::Padding::ZERO.right(board::SCROLLBAR))).into();
         }
         let (map, default): (_, &[u32; 128]) = match self.view {
             View::Main | View::Lighting | View::Settings => (keys.main(), &BASE),
             View::FnWin => (&keys.fn_win[..], &WIN),
             View::FnMac => (&keys.fn_mac[..], &MAC),
         };
-        let lines = board::rows().into_iter().map(|line| {
+        let rows = board::rows();
+        let scale = board::scale(room, board::longest(), rows.len());
+        let lines = rows.into_iter().map(|line| {
             let caps = line.into_iter().map(|cap| match self.view {
-                View::Lighting => self.lit_cap(cap, map),
-                _ => self.cap(cap, map, default),
+                View::Lighting => self.lit_cap(cap, map, scale),
+                _ => self.cap(cap, map, default, scale),
             });
-            row(caps).spacing(board::GAP * SCALE).into()
+            row(caps).spacing(board::GAP * scale).into()
         });
-        let board = container(column(lines).spacing(board::GAP * SCALE))
-            .padding(16)
-            .style(|_| panel(RAISED));
-        let page = column![tabs, board].spacing(14);
+        let page = column![tabs, keyboard(lines, scale)].spacing(14);
         let page = if self.view == View::Lighting {
             let (effect, now) = match lights {
                 Ok(now) => (lighting::effect(self, now), Some(now)),
@@ -857,7 +855,7 @@ impl App {
                 .push(row![self.editor(map, default), self.plan()].spacing(16))
         };
         // Keep clear of the scrollbar.
-        scrollable(page.padding(iced::Padding::ZERO.right(16))).into()
+        scrollable(page.padding(iced::Padding::ZERO.right(board::SCROLLBAR))).into()
     }
 
     /// Switches at once. Undo and the profile buttons both lead back.
@@ -885,17 +883,17 @@ impl App {
     }
 
     /// A key in the color of the picked theme.
-    fn lit_cap<'a>(&self, cap: board::Cap, map: &[u32]) -> Element<'a, Message> {
+    fn lit_cap<'a>(&self, cap: board::Cap, map: &[u32], scale: f32) -> Element<'a, Message> {
         let label = board::short(&binding(map[cap.slot]));
         let color = self.picked_theme().and_then(|theme| theme.color(cap.slot));
         let ink = color.map_or(MUTED, lighting::screen);
         let (edge, width) = if color.is_some() { (ink, 1.5) } else { (EDGE, 1.0) };
         let round = position(cap.slot).starts_with("Knob");
-        container(text(label).size(12).color(ink))
-            .center_x(cap.width * SCALE)
-            .center_y(board::KEY * SCALE)
+        container(text(label).size(board::letters(scale)).color(ink))
+            .center_x(cap.width * scale)
+            .center_y(board::KEY * scale)
             .style(move |_| {
-                let radius = if round { board::KEY * SCALE / 2.0 } else { 7.0 };
+                let radius = if round { board::KEY * scale / 2.0 } else { 7.0 };
                 container::Style {
                     border: Border { color: edge, width, radius: border::radius(radius) },
                     ..panel(PANEL)
@@ -904,7 +902,7 @@ impl App {
             .into()
     }
 
-    fn cap<'a>(&self, cap: board::Cap, map: &[u32], default: &[u32; 128]) -> Element<'a, Message> {
+    fn cap<'a>(&self, cap: board::Cap, map: &[u32], default: &[u32; 128], scale: f32) -> Element<'a, Message> {
         let i = cap.slot;
         let main = self.view == View::Main;
         let plan = self.planned().get(&i);
@@ -923,15 +921,15 @@ impl App {
         };
         let ink = if idle || !is_target(i) { MUTED } else { TEXT };
         let round = position(i).starts_with("Knob");
-        button(text(board::short(&label)).size(12).color(ink).center().width(Fill).height(Fill))
+        button(text(board::short(&label)).size(board::letters(scale)).color(ink).center().width(Fill).height(Fill))
             .padding(1)
-            .width(cap.width * SCALE)
-            .height(board::KEY * SCALE)
+            .width(cap.width * scale)
+            .height(board::KEY * scale)
             .style(move |_, status| {
                 let hover = matches!(status, button::Status::Hovered);
                 let mut style = face(if hover { EDGE } else { PANEL }, edge.0, edge.1, ink);
                 if round {
-                    style.border.radius = border::radius(board::KEY * SCALE / 2.0);
+                    style.border.radius = border::radius(board::KEY * scale / 2.0);
                 }
                 style
             })
@@ -1108,6 +1106,15 @@ fn plain<'a>(label: &'a str, message: Option<Message>) -> Element<'a, Message> {
 
 fn card<'a>(content: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
     container(content.spacing(10)).padding(16).width(Fill).style(|_| panel(RAISED)).into()
+}
+
+/// Rows of keys in a frame as wide as the window.
+fn keyboard<'a>(lines: impl IntoIterator<Item = Element<'a, Message>>, scale: f32) -> Element<'a, Message> {
+    container(column(lines).spacing(board::GAP * scale))
+        .center_x(Fill)
+        .padding(board::PADDING)
+        .style(|_| panel(RAISED))
+        .into()
 }
 
 fn heading<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Message> {
@@ -2683,6 +2690,10 @@ mod tests {
         draw(&app, "gk64");
         let _ = app.update(Message::Seen(vec![Keyboard::Gk64, Keyboard::If68]));
         draw(&app, "two");
+        for (name, size) in [("small", (800.0, 600.0)), ("large", (2560.0, 1400.0))] {
+            let shot = Simulator::with_size(iced::Settings::default(), size, app.view()).snapshot(&cyberpastel());
+            assert!(shot.unwrap().matches_image(format!("{dir}/{name}.png")).unwrap());
+        }
         let _ = app.update(Message::Gk64(gk64::Edit::Load(0)));
         let _ = app.update(Message::Gk64(gk64::Edit::Select(CAPS)));
         draw(&app, "gk64-plan");

@@ -4,6 +4,30 @@ use gk68::decode::position;
 /// Vendor units: a normal key is 40 wide with a gap of 6.
 pub const GAP: f32 = 6.0;
 pub const KEY: f32 = 40.0;
+/// Around the keys, inside the frame.
+pub const PADDING: f32 = 16.0;
+/// Kept clear on the right for the scrollbar.
+pub const SCROLLBAR: f32 = 16.0;
+
+/// Pixels for one vendor unit, so that the longest row is as wide as the window.
+/// The room is all there is below the header. Some of it is left for the rest.
+pub fn scale(room: iced::Size, longest: f32, rows: usize) -> f32 {
+    let wide = (room.width - SCROLLBAR - 2.0 * PADDING) / longest;
+    let high = room.height * 0.65 / (rows as f32 * (KEY + GAP));
+    // Smaller than this cannot be read.
+    wide.min(high).max(0.9)
+}
+
+/// Text on a key.
+pub fn letters(scale: f32) -> f32 {
+    12.0 / 1.3 * scale
+}
+
+/// The longest row of the GK68.
+pub fn longest() -> f32 {
+    let width = |row: &&[(&str, f32)]| row.iter().map(|key| key.1 + GAP).sum::<f32>() - GAP;
+    ROWS.iter().map(width).fold(0.0, f32::max)
+}
 
 /// Name as in the key maps, and width. The last column is the knob strip.
 const ROWS: [&[(&str, f32)]; 5] = [
@@ -123,5 +147,16 @@ mod tests {
             let width: f32 = keys.iter().map(|k| k.width + GAP).sum();
             assert!((width - 740.0).abs() <= 2.0, "{width}");
         }
+    }
+
+    #[test]
+    fn keyboards_fill_the_window() {
+        let scale = |width, height| scale(iced::Size::new(width, height), 700.0, 5);
+        let fill = |width: f32, scale: f32| width - SCROLLBAR - 2.0 * PADDING - 700.0 * scale;
+        assert!(fill(1080.0, scale(1080.0, 760.0)).abs() < 0.01);
+        assert!(fill(2500.0, scale(2500.0, 1300.0)).abs() < 0.01);
+        // Flat windows still have room for what is below.
+        assert!(scale(3000.0, 500.0) * 5.0 * (KEY + GAP) < 326.0);
+        assert_eq!(scale(300.0, 300.0), 0.9);
     }
 }

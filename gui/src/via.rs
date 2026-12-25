@@ -2,13 +2,13 @@
 //! undoes them, started by `App::write` like every other change.
 use crate::lighting::SWATCHES;
 use crate::writer::Order;
-use crate::{App, ERROR, MUTED, Message, ORCHID, PANEL, PURPLE, EDGE, RAISED, SCALE, TEXT};
-use crate::{board, card, chip_button, face, heading, hint, note, panel, plain, primary, swatch};
+use crate::{App, ERROR, MUTED, Message, ORCHID, PANEL, PURPLE, EDGE, TEXT};
+use crate::{board, card, chip_button, face, heading, hint, keyboard, note, plain, primary, swatch};
 use gk68::if68::IF68;
 use gk68::live_via::{Change, Spot, choices};
 use gk68::via::{self, Board, Lighting, State, keycode};
-use iced::widget::{button, column, combo_box, container, pick_list, row, scrollable, slider, space, text};
-use iced::{Center, Color, Element, Fill, border};
+use iced::widget::{button, column, combo_box, pick_list, row, scrollable, slider, space, text};
+use iced::{Center, Color, Element, Fill, Size, border};
 use std::collections::BTreeMap;
 
 /// Something to click, on whichever layer is open.
@@ -239,7 +239,7 @@ pub fn read() -> Result<State, String> {
     read().map_err(|e: std::io::Error| e.to_string())
 }
 
-pub fn view(app: &App) -> Element<'_, Message> {
+pub fn view(app: &App, room: Size) -> Element<'_, Message> {
     let state = match &app.via {
         Status::Reading => return note("Reading. Nothing is written.", MUTED),
         Status::Failed(e) => {
@@ -258,26 +258,32 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let clock = plain("Set screen clock", Some(Message::Via(Edit::SetClock)));
     let tabs = row![row(tabs).spacing(8), space::horizontal(), clock].align_y(Center);
     if lit {
-        return scrollable(column![tabs, lighting(app, state)].spacing(14).padding(iced::Padding::ZERO.right(16))).into();
+        return scrollable(column![tabs, lighting(app, state)].spacing(14).padding(iced::Padding::ZERO.right(board::SCROLLBAR))).into();
     }
     let legend = row![swatch(ORCHID, "Planned"), swatch(MUTED, "Protected or empty")].spacing(20);
     let page = column![
         tabs,
-        keys(app, state, layer),
+        keys(app, state, layer, room),
         legend,
         row![column![key(app, state, layer), knob(app, state, layer)].spacing(16), plan(app, state)].spacing(16),
     ]
     .spacing(14);
-    scrollable(page.padding(iced::Padding::ZERO.right(16))).into()
+    scrollable(page.padding(iced::Padding::ZERO.right(board::SCROLLBAR))).into()
 }
 
 fn index(board: &Board, (row, col): (u8, u8)) -> usize {
     usize::from(row) * usize::from(board.cols) + usize::from(col)
 }
 
-fn keys<'a>(app: &App, state: &State, layer: usize) -> Element<'a, Message> {
-    let unit = (board::KEY + board::GAP) * SCALE;
-    let gap = board::GAP * SCALE;
+fn keys<'a>(app: &App, state: &State, layer: usize, room: Size) -> Element<'a, Message> {
+    let width = |line: &&[(u8, u8)]| {
+        let keys = line.iter().map(|&at| IF68.shape(at));
+        keys.map(|(width, before)| width + before).sum::<f32>() * (board::KEY + board::GAP) - board::GAP
+    };
+    let longest = IF68.keys.iter().map(width).fold(0.0, f32::max);
+    let scale = board::scale(room, longest, IF68.keys.len());
+    let unit = (board::KEY + board::GAP) * scale;
+    let gap = board::GAP * scale;
     let lines = IF68.keys.iter().map(|line| {
         let mut out = row![];
         for &at in *line {
@@ -295,15 +301,15 @@ fn keys<'a>(app: &App, state: &State, layer: usize) -> Element<'a, Message> {
             };
             let round = at == IF68.knob;
             let label = board::short(&name(code));
-            let cap = button(text(label).size(12).color(ink).center().width(Fill).height(Fill))
+            let cap = button(text(label).size(board::letters(scale)).color(ink).center().width(Fill).height(Fill))
                 .padding(1)
                 .width(width * unit - gap)
-                .height(board::KEY * SCALE)
+                .height(board::KEY * scale)
                 .style(move |_, status| {
                     let hover = matches!(status, button::Status::Hovered);
                     let mut style = face(if hover { EDGE } else { PANEL }, edge.0, edge.1, ink);
                     if round {
-                        style.border.radius = border::radius(board::KEY * SCALE / 2.0);
+                        style.border.radius = border::radius(board::KEY * scale / 2.0);
                     }
                     style
                 })
@@ -313,7 +319,7 @@ fn keys<'a>(app: &App, state: &State, layer: usize) -> Element<'a, Message> {
         }
         out.into()
     });
-    container(column(lines).spacing(gap)).padding(16).style(|_| panel(RAISED)).into()
+    keyboard(lines, scale)
 }
 
 fn line<'a>(name: &'a str, value: String) -> Element<'a, Message> {

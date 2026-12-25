@@ -1,15 +1,15 @@
 //! Shows a Semitek GK64 and plans what goes on its layer 3. The keyboard cannot be
 //! asked what is there, so this shows what this computer stored last.
 use crate::writer::Order;
-use crate::{App, CYAN, EDGE, ERROR, MUTED, Message, ORCHID, PANEL, PURPLE, RAISED, SCALE, TEXT};
-use crate::{board, card, chip_button, face, heading, hint, lighting, note, panel, plain, primary, swatch};
+use crate::{App, CYAN, EDGE, ERROR, MUTED, Message, ORCHID, PANEL, PURPLE, TEXT};
+use crate::{board, card, chip_button, face, heading, hint, keyboard, lighting, note, plain, primary, swatch};
 use gk68::decode::{binding, position};
 use gk68::semitek::keys::{Key, rows, themed};
 use gk68::semitek::layer::{Does, Keys, Layer, Memory, can_change, choices};
 use gk68::semitek::remap::Change;
 use gk68::semitek::{Device, counts, identify};
 use iced::widget::{button, column, combo_box, container, row, scrollable, space, text, text_input};
-use iced::{Center, Color, Element, Fill};
+use iced::{Center, Color, Element, Fill, Size};
 use serde_json::json;
 use std::path::Path;
 
@@ -270,18 +270,22 @@ struct Look {
     press: Option<Message>,
 }
 
-fn keyboard<'a>(look: impl Fn(&Key) -> Look) -> Element<'a, Message> {
-    let unit = (board::KEY + board::GAP) * SCALE;
-    let gap = board::GAP * SCALE;
-    let lines = rows().into_iter().map(|line| {
+fn keys_with<'a>(room: Size, look: impl Fn(&Key) -> Look) -> Element<'a, Message> {
+    let rows = rows();
+    let unit = board::KEY + board::GAP;
+    let longest = rows.iter().map(|row| row.iter().map(|key| key.width).sum::<f32>() * unit - board::GAP);
+    let scale = board::scale(room, longest.fold(0.0, f32::max), rows.len());
+    let unit = unit * scale;
+    let gap = board::GAP * scale;
+    let lines = rows.into_iter().map(|line| {
         let caps = line.into_iter().map(|key| {
             let Look { label, below, ink, fill, edge, press } = look(&key);
-            let below = below.map(|words| text(words).size(10).color(ink));
-            let words = column![text(board::short(&label)).size(12).color(ink)].push(below).align_x(Center);
+            let below = below.map(|words| text(words).size(board::letters(scale) * 0.85).color(ink));
+            let words = column![text(board::short(&label)).size(board::letters(scale)).color(ink)].push(below).align_x(Center);
             button(container(words).center(Fill))
                 .padding(1)
                 .width(key.width * unit - gap)
-                .height(board::KEY * SCALE)
+                .height(board::KEY * scale)
                 .style(move |_, status| {
                     let hover = matches!(status, button::Status::Hovered);
                     face(if hover { EDGE } else { fill }, edge.0, edge.1, ink)
@@ -291,10 +295,10 @@ fn keyboard<'a>(look: impl Fn(&Key) -> Look) -> Element<'a, Message> {
         });
         row(caps).spacing(gap).into()
     });
-    container(column(lines).spacing(gap)).padding(16).style(|_| panel(RAISED)).into()
+    keyboard(lines, scale)
 }
 
-pub fn view(app: &App) -> Element<'_, Message> {
+pub fn view(app: &App, room: Size) -> Element<'_, Message> {
     let state = match &app.gk64 {
         Status::Reading => return note("Reading. Nothing is written.", MUTED),
         Status::Failed(e) => {
@@ -309,20 +313,20 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let tabs = TABS.map(|(name, tab)| chip_button(name, tab == edits.tab, Message::Gk64(Edit::Show(tab))));
     let layer = edits.layer(state);
     let page = match edits.tab {
-        Tab::Keys | Tab::Combos => keys(edits, state, &layer),
+        Tab::Keys | Tab::Combos => keys(edits, state, &layer, room),
         Tab::Macros => macros(edits, state, &layer),
-        Tab::Lighting => lights(app),
-        Tab::Wear => wear(state),
+        Tab::Lighting => lights(app, room),
+        Tab::Wear => wear(state, room),
     };
     let page = column![row(tabs).spacing(8), page].spacing(14);
-    scrollable(page.padding(iced::Padding::ZERO.right(16))).into()
+    scrollable(page.padding(iced::Padding::ZERO.right(board::SCROLLBAR))).into()
 }
 
-fn keys<'a>(edits: &'a Edits, state: &State, layer: &Layer) -> Element<'a, Message> {
+fn keys<'a>(edits: &'a Edits, state: &State, layer: &Layer, room: Size) -> Element<'a, Message> {
     let combos = edits.tab == Tab::Combos;
     let pick = |layer: &Layer| if combos { layer.combos.clone() } else { layer.keys.clone() };
     let (now, known) = (pick(layer), state.known.as_ref().map(pick));
-    let keyboard = keyboard(|key| {
+    let keyboard = keys_with(room, |key| {
         let does = now.get(&key.slot);
         let planned = match &known {
             Some(known) => known.get(&key.slot) != does,
@@ -464,10 +468,10 @@ fn macros<'a>(edits: &'a Edits, state: &State, layer: &Layer) -> Element<'a, Mes
     row![column![card(list), new].spacing(16), plan(edits, state)].spacing(16).into()
 }
 
-fn lights(app: &App) -> Element<'_, Message> {
+fn lights(app: &App, room: Size) -> Element<'_, Message> {
     let picked = app.gk64_edits.theme;
     let theme = picked.and_then(|n| app.themes.get(n)?.as_ref().ok());
-    let keyboard = keyboard(|key| {
+    let keyboard = keys_with(room, |key| {
         let color = theme.and_then(|theme| theme.color(key.slot)).map(lighting::screen);
         let edge = color.map_or((EDGE, 1.0), |color| (color, 1.5));
         Look { label: position(key.slot), below: None, ink: color.unwrap_or(MUTED), fill: PANEL, edge, press: None }
@@ -504,12 +508,12 @@ fn short_count(n: u32) -> String {
     }
 }
 
-fn wear<'a>(state: &State) -> Element<'a, Message> {
+fn wear<'a>(state: &State, room: Size) -> Element<'a, Message> {
     let mut all: Vec<_> =
         rows().iter().flatten().map(|key| (state.counts[key.number], position(key.slot))).collect();
     all.sort_by(|a, b| b.0.cmp(&a.0));
     let most = all[0].0.max(1);
-    let keyboard = keyboard(|key| {
+    let keyboard = keys_with(room, |key| {
         let count = state.counts[key.number];
         // Evens out, or only Space would stand out.
         let much = (count as f32 / most as f32).sqrt();
