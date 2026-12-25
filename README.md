@@ -1,203 +1,237 @@
 # GK68
 
-Linux tools for inspecting and configuring the wired Skyloong GK68 (model
-2967, USB version `0x0405`). The Rust library owns all keyboard I/O; `gk68`
-is the CLI and `gk68-gui` is an optional window. `gk68.py` is an independent
-Python/hidapi reference for the original, smaller capture.
+Linux tools for configuring the wired Skyloong GK68 (model 2967, USB revision
+`0x0405`) and Yunzii IF68. The Rust library owns keyboard I/O. The `gk68` CLI
+and optional `gk68-gui` window use its checked operations. The workspace also
+includes `gk68-notify` for the IF68 screen and an independent, read-only Python
+reference for the original GK68 capture.
 
-The project is specific to this model and firmware. Read [PROTOCOL.md](PROTOCOL.md)
-before changing transport code or interpreting captured fields. It records
-what comes from the vendor driver and what has been observed on hardware.
+[PROTOCOL.md](PROTOCOL.md) records wire formats, vendor evidence, wired
+observations and unresolved questions. Read it before changing transport code
+or interpreting captured fields.
 
-## Build
+## Build and install
 
-Requirements: Rust 1.89+, Fedora's `libhidapi-hidraw.so.0`, and a wired GK68
-for live commands.
+On Fedora, use a current stable Rust toolchain and the hidapi hidraw library
+(`libhidapi-hidraw.so.0`). Live operations require the matching wired keyboard.
+The notification watcher also needs `busctl` and a desktop notification bus.
 
 ```fish
-cargo build --locked
-cargo run -p gk68-gui
+cargo build --workspace --locked
+cargo run -p gk68-gui --locked
 ```
 
-Install `70-gk68.rules` (or `70-if68.rules` for the Yunzii IF68) and reconnect the keyboard if you need USB access:
+For commands below, `gk68` and `gk68-notify` can be run from `target/debug/`
+after the workspace build. To install the binaries under `~/.local/bin`:
+
+```fish
+cargo install --locked --path . --root ~/.local
+cargo install --locked --path gui --root ~/.local
+cargo install --locked --path notify --root ~/.local
+```
+
+Install the udev rule for each board you use, reload rules, then reconnect it.
+The IF68 rule also covers its separate screen interface.
 
 ```fish
 sudo install -m 0644 70-gk68.rules /etc/udev/rules.d/70-gk68.rules
+sudo install -m 0644 70-if68.rules /etc/udev/rules.d/70-if68.rules
 sudo udevadm control --reload-rules
 ```
 
-## Offline snapshots
+Close other configurators before live operations. Keep the keyboard connected
+and the process running until verification or undo finishes. Our IF68 programs
+coordinate through a lock; browser configurators do not participate.
 
-Captures are sensitive. Keep them private and out of git. Snapshot files are
-partial: some device state, including calibration and dynamic lighting, is not
-covered. Equal reads do not prove that a value can be restored.
+## GK68
+
+### Inspect and preview
 
 ```fish
+gk68 scan
+gk68 identity
+gk68 dynamic-light
 mkdir -p -m 700 backups
-target/debug/gk68 scan
-target/debug/gk68 identity
-target/debug/gk68 snapshot backups/next.json
-target/debug/gk68 decode backups/next.json
-target/debug/gk68 decode backups/next.json --all
-target/debug/gk68 diff backups/before.json backups/after.json
+gk68 snapshot backups/next.json
+gk68 decode backups/next.json
+gk68 decode backups/next.json --all
+gk68 diff backups/before.json backups/after.json
 ```
 
-`decode` summarizes differences from vendor defaults; `--all` includes
-unchanged mapped positions and more detail. Macro contents are never printed.
-`diff` validates both snapshots and identifies changed macro slots without
-showing their data. Both the original unversioned capture and schema 2 are
-supported.
+Snapshots contain private device data. Keep them outside git. They cover only
+part of the keyboard state and are not restore files. The decoder supports both
+the original unversioned format and schema 2. It omits macro payloads, including
+from diffs. Identical reads alone do not establish that a setting can be restored.
 
-Preview changes without connecting to the keyboard:
+These previews work offline and send nothing to the keyboard.
 
 ```fish
-target/debug/gk68 rgb backups/next.json --mode steady --color 7850DC --brightness 3
-target/debug/gk68 keymap backups/next.json caps=esc
-target/debug/gk68 theme themes/cyberpastel.json
+gk68 rgb backups/next.json --mode steady --color 7850DC --brightness 3
+gk68 keymap backups/next.json caps=esc
+gk68 theme themes/cyberpastel.json
+gk68 theme themes/cyberpastel.json --slot 4
 ```
 
-`rgb` previews main lighting. `keymap` previews key assignments. `theme`
-previews a per-key theme for picture slot 4 (or `--slot 0-4`). Preview
-commands send nothing.
+### Configure and recover
 
-## Live commands
+The window provides key, Fn, lighting, theme and settings controls. The CLI
+examples below write to the keyboard. Setters save recovery data under
+`$XDG_STATE_HOME/gk68` or `~/.local/state/gk68` and print the corresponding
+restore command where applicable. Use the file printed by the setter.
 
-Close other keyboard configurators before live operations. Setters save a
-recovery file under `~/.local/state/gk68` and print a restore command. Keep
-the keyboard connected and the process running through any verification or
-typed-confirmation prompt.
+| Task | Command | Recovery |
+| --- | --- | --- |
+| Main lighting | `gk68 rgb-set --mode steady --color 7850DC --brightness 3` | `gk68 rgb-restore FILE` |
+| Per-key theme | `gk68 theme-set themes/cyberpastel.json` | `gk68 theme-restore FILE` |
+| Active profile keys | `gk68 key-set caps=esc` | `gk68 key-restore FILE` |
+| Windows Fn map | `gk68 fn-set up=pageup` | `gk68 fn-restore FILE` |
+| Mac Fn map | `gk68 fn-set --mac up=pageup` | `gk68 fn-restore FILE` |
+| Active profile | `gk68 profile-set 2` | `gk68 profile-set 1` if 1 was active |
+| Switch type | `gk68 switch-all mechanical` or `gk68 switch-all magnetic` | `gk68 switch-restore FILE` |
+| Debounce | `gk68 debounce-set 5` | `gk68 debounce-restore FILE` |
+| Other settings | `gk68 option-set polling 4000` | `gk68 option-restore FILE` |
 
-| Task | Command |
+GK68 keymaps are per profile. The CLI changes keys on the active profile only.
+Enter and Fn are locked. Fn maps, lighting and settings are shared across
+profiles. Changes that could interrupt typing may ask you to type a phrase
+to keep them. Follow the prompt and leave the process running for automatic
+undo if confirmation fails.
+
+Lighting accepts `--mode`, `--color`, `--raw-color`, `--brightness`,
+`--speed`, `--option` and `--dazzle` where supported by the mode. Brightness
+and speed use levels 0–4. Themes write picture slot 4 and accept
+`--brightness 1-4`.
+
+`option-set` accepts the following names and values.
+
+| Name | Values |
 | --- | --- |
-| Set main lighting | `gk68 rgb-set --mode steady --color 7850DC --brightness 3` |
-| Restore lighting | `gk68 rgb-restore FILE` |
-| Apply a per-key theme | `gk68 theme-set themes/cyberpastel.json` |
-| Restore picture slot 4 | `gk68 theme-restore FILE` |
-| Change keys on the active profile | `gk68 key-set caps=esc` |
-| Change Windows Fn combos | `gk68 fn-set up=pageup` |
-| Change Mac Fn combos | `gk68 fn-set --mac up=pageup` |
-| Switch profile | `gk68 profile-set 2` |
-| Restore keymaps | `gk68 key-restore FILE` or `gk68 fn-restore FILE` |
-| Set switch types | `gk68 switch-all mechanical` or `gk68 switch-all magnetic` |
-| Set debounce | `gk68 debounce-set 5` |
-| Set an option | `gk68 option-set polling 4000` |
-| Restore settings | `gk68 debounce-restore FILE` or `gk68 option-restore FILE` |
+| `polling` | `125`, `250`, `500`, `1000`, `2000`, `4000`, `8000` |
+| `os` | `windows`, `mac` |
+| `wasd-swap` | `on`, `off` |
+| `sleep-bluetooth`, `sleep-wireless`, `deep-sleep-bluetooth` | 1–1080 minutes, subject to timer ordering |
 
-For supported option names and values, see the Settings section in the GUI or
-`src/live_options.rs`. `key-set` changes the active profile; Enter and Fn
-are fixed. Fn combos, lighting and settings are shared by all four profiles.
-`fn-set` selects the Windows map by default and the Mac map with `--mac`.
-Key changes that could interrupt typing ask you to type a phrase to keep them;
-otherwise they undo automatically.
+### Diagnostics
 
-The window offers key, Fn, lighting, theme, and settings controls:
+`gk68 chatter 120` observes fast repeated key presses for 120 seconds. It
+requires access to Linux input events. Do not type passwords while it runs.
+
+The following tests write to the keyboard and attempt to restore the original
+state. Run them yourself with other configurators closed.
 
 ```fish
-cargo run -p gk68-gui
+gk68 fn-test --write
+gk68 option-test --write
+gk68 profile-test --write
+gk68 rgb-test backups/rgb-original.json --write
 ```
 
-## Diagnostics and write checks
+The profile test switches to profile 2 and returns to profile 1. If interrupted,
+`gk68 profile-home` returns to profile 1. The RGB test requires lighting on.
+Macro writes remain parked because the board ignored the tested formats.
+`macro-test` is not a general macro editor.
 
-`chatter` reports fast repeated key presses while you type. It does not save
-typed text and needs access to Linux input events; do not type passwords while
-it runs.
-
-```fish
-target/debug/gk68 chatter 120
-```
-
-The following commands write temporary values and restore them. Run only when
-you understand the indicated test and its limits:
-
-```fish
-target/debug/gk68 fn-test --write
-target/debug/gk68 option-test --write
-target/debug/gk68 macro-test --write
-target/debug/gk68 profile-test --write
-target/debug/gk68 rgb-test backups/rgb-original.json --write
-```
-
-`profile-test` switches to profile 2 and back. If it is interrupted, run
-`profile-home` to return to profile 1. `option-test` checks the four option
-setters. `macro-test` uses an unused
-macro slot and one test key in the Mac Fn map. `rgb-test` requires lighting to be on; do not loop it. For a
-one-key theme or RGB effect sweep, `rgb-paint cyberpastel --write` changes the
-saved color for all color-capable effects. It can back up only the currently
-shown effect, so ask the owner before using it. The `switch-set` command is
-retired; use `switch-all`.
+`rgb-paint cyberpastel --write` and `rgb-paint dazzle --write` replace saved
+colors across color-capable effects. Only the currently displayed effect can
+be backed up. Obtain the owner's approval before using either command.
 
 ## Yunzii IF68
 
-The IF68 button in the window shows and changes the keys, knob and lighting of a
-wired Yunzii IF68 over VIA. Every change is saved first, read back in full, and
-undone if anything is off. Changes to the Windows or Mac keys also need a typed
-phrase. Undo puts back the keys, knob and lighting together. Enter and Fn stay
-as they are. Close VIA in the browser first.
-
-`gk68 if68-read` only reads. `gk68 if68-test --write` makes three small changes
-and undoes them. `gk68 if68-restore FILE` puts a backup back.
-
-`gk68 if68-screen-open --write` asks the keyboard to connect its screen over USB
-and lists what appears. It uploads nothing. Yunzii's tool has no way to close
-it again.
-
-`gk68 if68-clock --write` opens the screen and sets its clock to the local time
-of this computer. The window has a button for it. Both need the second line of `70-if68.rules`.
-
-`gk68 if68-picture-test --write` replaces the first picture on the screen with a
-test picture. The other pictures may turn white. None of them can be saved.
-
-`gk68 if68-live-test --write` replaces all GIFs on the screen with a counter from 1 to
-20, most of which is sent while it plays. Press Fn+P first to see it. The GIFs cannot
-be saved. If the screen hangs, unplug USB and switch the battery off for 10 seconds.
-
-`gk68 if68-switch-test --write` puts two still pages there, 1 and 2, and switches between
-them. `gk68 if68-erase-test --write` replaces one page while the other is showing. Same
-warnings as above.
-
-`gk68-notify page` keeps a page on the GIF page of the screen (Fn+P): time, processor and
-memory load, and the latest notification. Name apps after it to show only those. It
-replaces all GIFs. When another command or the window needs the IF68, it leaves a still
-copy and comes back after. `gk68-notify preview-page NEW_FILE.ppm APP TITLE BODY` draws it
-to a file. Run either this or `watch`, not both.
-
-`gk68-notify watch` shows desktop notifications on the screen. Name apps after it to
-show only those. `gk68-notify names` prints the names of apps as they notify. If several
-arrive during an upload, only the newest is shown. To start it at login:
+Select IF68 in the window to edit keys, the knob and lighting over VIA.
+The writer saves the affected state, reads it back and undoes mismatches.
+Typing-layer changes require a typed confirmation. Enter and Fn remain locked.
+Close VIA in the browser first.
 
 ```fish
-cargo install --locked --path notify --root ~/.local
+gk68 if68-read
+```
+
+For a live write check and recovery, use `gk68 if68-test --write` and
+`gk68 if68-restore FILE`. The test makes small changes and attempts to undo
+them. `gk68 if68-clock --write` sets the screen clock to the computer's local
+time. `gk68 if68-screen-open --write` opens the screen's USB interface and
+lists what appears. The vendor tool has no known close request.
+
+### Screen content and notifications
+
+The screen can show pictures (Fn+O) and GIFs (Fn+P). Screen content cannot be
+backed up with these tools. Uploads replace existing content, and pictures
+may turn white during replacement. If the screen hangs, unplug USB and switch
+the battery off for 10 seconds.
+
+```fish
+gk68-notify preview message.ppm 'Example' 'Build finished' 'All checks passed'
+gk68-notify preview-page page.ppm 'Example' 'Build finished' 'All checks passed'
+gk68-notify send 'Example' 'Build finished' 'All checks passed'
+gk68-notify names
+gk68-notify watch
+gk68-notify page
+```
+
+Previews create new PPM files without connecting to the keyboard. `send`
+replaces the first picture. `watch` forwards desktop notifications to that
+picture. `page` replaces GIF content with a live page showing time, system load
+and the latest notification. Add app names after `watch` or `page` to filter
+notifications. By default both forward all apps. Message text is not logged.
+The live page steps aside when another project program needs the IF68.
+
+For notifications at login, install the user service. The checked-in service
+runs `watch`. To use the live page, change its `ExecStart` to
+`%h/.local/bin/gk68-notify page` in a user service override.
+
+```fish
 install -Dm 0644 gk68-notify.service ~/.config/systemd/user/gk68-notify.service
 systemctl --user daemon-reload
 systemctl --user enable --now gk68-notify
 ```
 
-Emoji need a font in one color, such as Fedora's `google-noto-emoji-fonts`.
+Emoji rendering requires a monochrome emoji font. The screen writer finishes
+an in-progress upload before stopping.
 
-`gk68-notify send APP TITLE BODY` shows a message in place of the first picture.
-Fn+O goes to the pictures. `gk68-notify preview FILE.ppm APP TITLE BODY` draws it
-to a file and does not touch the keyboard. Build both with
-`cargo build --workspace --locked`. The text stays on the keyboard until something
-replaces it.
+### Screen experiments
 
-## Limits
-
-- No flash, bootloader, reset, erase, pairing, calibration, unknown-opcode
-  probing, or replay of vendor-app initialization.
-- No macros. The keyboard ignored every one the test tried to store.
-- Macro slots end at 31; slots 32 and above are picture storage.
-  Existing macro data is not overwritten by the test.
-- Recovery is incomplete for some settings. The CLI flags provisional reads;
-  never treat a successful read as proof that the board supports restoration.
-
-
-Detailed wire formats, validation behavior, test evidence, and open questions
-are in [PROTOCOL.md](PROTOCOL.md).
-
-## Offline checks
+These commands replace screen content without a backup. They are intended for
+manual hardware testing.
 
 ```fish
-cargo test --locked
-cargo fmt --all --check
-cargo clippy --locked --all-targets -- -D warnings
+gk68 if68-picture-test --write
+gk68 if68-live-test --write
+gk68 if68-switch-test --write
+gk68 if68-erase-test --write
 ```
+
+The live test sends a counter while the GIF plays. The switch and erase tests
+exercise switching between two pages and replacing one while the other shows.
+See [PROTOCOL.md](PROTOCOL.md) for the observed limits.
+
+## Python reference
+
+`gk68.py` independently checks the original GK68 interface and exports its
+smaller, unversioned capture. It has no configuration setters.
+
+```fish
+python3 gk68.py scan
+python3 gk68.py identity
+python3 gk68.py snapshot backups/python.json
+```
+
+## Safety boundaries
+
+- The tools target the exact supported interfaces and verify device identity.
+  Keep raw sending private to the library.
+- No firmware flashing, bootloader, reset, pairing, calibration, unknown-opcode
+  probing or replay of vendor initialization.
+- GK68 macro slots end at 31. Higher slots are picture storage. Keep macro
+  payloads and recovery files private.
+- Restore coverage varies by setting. Never use a snapshot as hardware command
+  bytes or assume a successful read proves recovery.
+
+## Offline verification
+
+```fish
+cargo test --workspace --locked
+cargo fmt --all --check
+cargo clippy --workspace --locked --all-targets -- -D warnings
+```
+
+These checks do not exercise live hardware. Run live tests separately.
