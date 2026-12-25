@@ -17,9 +17,10 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
 ## Next
 1. The owner tries the Set screen clock button. The command `if68-clock --write`
    passed live on 2026-12-24 and the screen showed the right time.
-2. The owner installs `gk68-notify.service` (README). `send` worked live on
-   2026-12-24, a bit slow. Still open: does a new picture show without Fn+O, from
-   the clock page and from the picture page?
+2. Faster messages. `gk68-notify` works live. The owner keeps the screen on the clock:
+   an upload shows a download page there, then the clock comes back, and the message
+   is seen only on the picture page (Fn+O). No request to switch pages is known.
+   The keycodes Screen picture and Screen home can go on one key each.
 
 Parked by the owner on 2026-12-24, do not start: the app rename (KeebPastel was
 suggested), and after it an RPM.
