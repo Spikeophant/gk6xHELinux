@@ -17,8 +17,10 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
 - Semitek GK64 (1ea7:0907): `gk68 semitek-identity` passed live on 2026-12-25: model
   656801801, firmware 90206410, version 1.05. `semitek-light-test --write` was accepted by the keyboard on
   2026-12-25, 10.8 pictures per second. The owner saw only Escape lit, and the
-  old reactive lighting came back. Open: do keys type meanwhile, and the exact color.
-  Next is the map of all lights. Sending only changed parts would be faster. 68s with the same protocol can follow.
+  old reactive lighting came back. Keys type as usual meanwhile. Changing one key
+  runs at 56 pictures per second. `semitek-map --write` found the lights of
+  all keys (src/semitek/keys.rs). `semitek-theme FILE --write` shows a theme for 20 s and
+  ran on 2026-12-25. Next is the service. Open: do the lights go back now that they are turned off first? The last picture had stayed. 68s with the same protocol can follow.
 
 ## Ideas from the owner, 2026-12-25
 One service for every board that has something to show: the IF68 page as now, live

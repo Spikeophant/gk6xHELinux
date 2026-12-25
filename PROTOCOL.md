@@ -656,7 +656,8 @@ least every 200 ms, and 0b 01 to go back.
 - 1a 01: LE24 offset at 2, size at 5 (56, the last 24), data from 8. 132 lights of
   R G B and a fourth byte, sent as 100. 1a 02 ends the picture. Accepted answers
   have result 1 at byte 2. 0b and 0c echo the request with result 0.
-- 30 pictures, each of 11 packets sent one after the other: 10.8 per second.
+- Whole pictures of 11 packets: 10.8 per second. Sending only the changed parts, then
+  1a 02, works too: 56 per second when one key changes.
 - Before that, three runs got no answer to 1a or 17 at all, while 0b and 0c were
   answered within 50 ms. Those sent 0b 05 first, without a 0c before it, and tried
   once. In one of them 17 01 had no answer either, nor in the probe that also read
@@ -664,7 +665,8 @@ least every 200 ms, and 0b 01 to go back.
   the difference is not known.
 - The owner watched the last run: only Escape lit, so it is light 0 here. The saved
   reactive lighting did not react meanwhile and came back by itself after 0b 01.
-  Not reported: the exact color, and whether keys still type on the driver layer.
+  After a later run the last picture stayed on. Cause not known yet.
+  The color was cyan, so R G B is right, and keys typed as usual on the driver layer.
 
 Other people's findings, not confirmed here:
 - [GK64-RGB](https://github.com/BrianLima/GK64-RGB) (GPL, facts only, do not copy), GK64

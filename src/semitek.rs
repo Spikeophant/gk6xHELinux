@@ -1,7 +1,9 @@
 //! Semitek GK6X keyboards, such as the older GK64 and GK68. Identifies
 //! them, and src/semitek/light.rs lights them. All models share one USB identity, so the model is asked for.
 //! Sources: wgwoods' notes and pixeltris/GK6X, see PROTOCOL.md.
+pub mod keys;
 pub mod light;
+pub mod map;
 use crate::{Page, Result, Usb, find, hex, state_dir, take_turn};
 use std::ffi::{CString, c_int, c_void};
 use std::io::Error;

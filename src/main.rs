@@ -33,6 +33,14 @@ fn confirm_typed(text: &str, seconds: u64, check: impl Fn(&str) -> bool) -> Resu
     }
 }
 
+/// For live lighting, which ends by itself and must get to the way back.
+fn ignore_signals() {
+    // SIGHUP, SIGINT and SIGTERM to SIG_IGN on Linux. No handler runs.
+    for number in [1, 2, 15] {
+        unsafe { signal(number, 1) };
+    }
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
 
@@ -108,14 +116,20 @@ fn main() -> Result<()> {
         [cmd] if cmd == "semitek-identity" => {
             print!("{}", semitek::render(&semitek::identify(&mut semitek::Device::open()?)?));
         }
-        [cmd, flag] if cmd == "semitek-light-test" && flag == "--write" => {
+        [cmd, flag] if (cmd == "semitek-light-test" || cmd == "semitek-map") && flag == "--write" => {
             let mut dev = semitek::Device::open()?;
-            // SIGHUP, SIGINT and SIGTERM to SIG_IGN on Linux. It ends by itself and
-            // must get to the way back. No handler runs.
-            for number in [1, 2, 15] {
-                unsafe { signal(number, 1) };
+            ignore_signals();
+            if cmd == "semitek-map" {
+                semitek::map::find(&mut dev, std::thread::sleep, &mut io::stdout())?;
+            } else {
+                semitek::light::test(&mut dev, std::thread::sleep, &mut io::stdout())?;
             }
-            semitek::light::test(&mut dev, std::thread::sleep, &mut io::stdout())?;
+        }
+        [cmd, path, flag] if cmd == "semitek-theme" && flag == "--write" => {
+            let theme = theme::Theme::parse(&serde_json::from_slice(&fs::read(path)?)?)?;
+            let mut dev = semitek::Device::open()?;
+            ignore_signals();
+            semitek::map::theme(&mut dev, &theme, std::thread::sleep, &mut io::stdout())?;
         }
         [cmd] if cmd == "identity" => {
             println!(
@@ -468,7 +482,7 @@ fn main() -> Result<()> {
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
                  | keymap FILE [--layer 0-3] KEY=ACTION... \
-                 | semitek-identity | semitek-light-test --write | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | if68-picture-test --write | if68-live-test --write | if68-switch-test --write | if68-erase-test --write | key-set KEY=ACTION... | key-restore FILE \
+                 | semitek-identity | semitek-light-test --write | semitek-map --write | semitek-theme FILE --write | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | if68-picture-test --write | if68-live-test --write | if68-switch-test --write | if68-erase-test --write | key-set KEY=ACTION... | key-restore FILE \
                  | fn-test --write | fn-set [--mac] KEY=ACTION... | fn-restore FILE",
             ));
         }

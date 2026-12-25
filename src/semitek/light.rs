@@ -8,9 +8,13 @@ use std::time::{Duration, Instant};
 /// the owner's GK64, model and firmware. Others are added once one was seen.
 const KNOWN: &[(u32, u32)] = &[(656801801, 0x90206410)];
 
-const LIGHTS: usize = 132;
-const CHUNK: usize = 56;
-const CHUNKS: usize = (LIGHTS * 4).div_ceil(CHUNK);
+pub const LIGHTS: usize = 132;
+/// Lights in one packet. The last one has 6.
+const PART: usize = 14;
+const PARTS: usize = LIGHTS.div_ceil(PART);
+/// R G B of every light, black where there is no key.
+pub type Picture = [[u8; 3]; LIGHTS];
+pub const DARK: Picture = [[0; 3]; LIGHTS];
 /// Turns live lighting on. Without it 1a gets no answer, seen on 2026-12-25.
 /// Effect 240 and 1, brightness 20 of 20, speed 3, direction, R G B, on. As in
 /// pablosuarez999/signalrgb-skyloong-sk61, MIT, for a sibling model.
@@ -18,9 +22,9 @@ const LIVE: [u8; 9] = [0xf0, 1, 20, 3, 0, 0, 0, 0, 0xff];
 /// The fourth byte of a color, in percent.
 const FULL: u8 = 100;
 /// CyberPastel cyan-pop.
-const CYAN: [u8; 3] = [0x64, 0xe1, 0xd2];
-/// Expected to be Escape.
-const TEST_LIGHT: usize = 0;
+pub(super) const CYAN: [u8; 3] = [0x64, 0xe1, 0xd2];
+/// Escape, seen on 2026-12-25.
+const ESCAPE: usize = 0;
 const FRAMES: u32 = 30;
 const TRIES: u32 = 8;
 
@@ -32,8 +36,8 @@ pub enum Write {
     Ping,
     /// Turns live lighting on, on the driver layer.
     Live,
-    /// One part of a picture with a single light on.
-    Light { light: u8, color: [u8; 3], part: u8 },
+    /// One part of a picture.
+    Light { part: u8, colors: [[u8; 3]; PART] },
     /// Ends the picture.
     Show,
 }
@@ -54,19 +58,18 @@ impl Write {
             page[5] = LIVE.len() as u8;
             page[8..][..LIVE.len()].copy_from_slice(&LIVE);
         }
-        if let Write::Light { light, color, part } = self {
-            let (light, part) = (usize::from(light), usize::from(part));
-            if light >= LIGHTS || part >= CHUNKS {
+        if let Write::Light { part, colors } = self {
+            let start = usize::from(part) * PART;
+            if start >= LIGHTS {
                 return Err(Error::other("No such light"));
             }
-            let mut colors = [0; LIGHTS * 4];
-            colors[light * 4..][..3].copy_from_slice(&color);
-            colors[light * 4 + 3] = FULL;
-            let start = part * CHUNK;
-            let data = &colors[start..colors.len().min(start + CHUNK)];
-            page[2..4].copy_from_slice(&(start as u16).to_le_bytes());
-            page[5] = data.len() as u8;
-            page[8..][..data.len()].copy_from_slice(data);
+            let count = PART.min(LIGHTS - start);
+            page[2..4].copy_from_slice(&(start as u16 * 4).to_le_bytes());
+            page[5] = count as u8 * 4;
+            for (out, color) in page[8..].chunks_exact_mut(4).zip(&colors[..count]) {
+                out[..3].copy_from_slice(color);
+                out[3] = FULL;
+            }
         }
         let sum = packet_crc(&page);
         page[6..8].copy_from_slice(&sum);
@@ -100,64 +103,141 @@ pub trait Port: Link {
     fn write(&mut self, what: Write) -> Result<Page>;
 }
 
-fn picture(dev: &mut impl Port) -> Result<[Page; 2]> {
-    let mut first = [0; 64];
-    for part in 0..CHUNKS as u8 {
-        let page = dev.write(Write::Light { light: TEST_LIGHT as u8, color: CYAN, part })?;
-        if part == 0 {
-            first = page;
-        }
-    }
-    Ok([first, dev.write(Write::Show)?])
+/// The driver layer while it is on. Made only by `with_lights`, which leaves it again.
+pub struct Lights<'a, P> {
+    dev: &'a mut P,
+    pause: &'a dyn Fn(Duration),
+    shown: Option<Picture>,
+    pinged: Instant,
 }
 
-/// Goes to the driver layer until a picture is taken. The keyboard can ignore it
-/// at first, right after it wakes up, as BrianLima/GK64-RGB found on another GK64.
-/// The later tries also turn live lighting on, which a sibling model needs.
-fn enter(dev: &mut impl Port, pause: &impl Fn(Duration), out: &mut impl Out) -> Result<[Page; 2]> {
-    let mut once = |live: bool| {
-        dev.write(Write::Ping)?;
-        dev.write(Write::Driver)?;
-        let live = if live { Some(dev.write(Write::Live)) } else { None };
-        picture(dev).map(|pages| (pages, live))
-    };
-    let mut attempt = 1;
-    loop {
-        match once(attempt > TRIES / 2) {
-            Ok((pages, live)) => {
-                let live = live.map(|l| l.map_or("no answer".into(), |page| hex(&page[..17])));
-                writeln!(out, "Accepted on try {attempt}, live {}", live.unwrap_or("not sent".into()))?;
-                return Ok(pages);
+impl<P: Port> Lights<'_, P> {
+    fn ping(&mut self) -> Result<()> {
+        self.dev.write(Write::Ping)?;
+        self.pinged = Instant::now();
+        Ok(())
+    }
+
+    /// Sends only the parts that changed, and nothing if none did.
+    pub fn show(&mut self, picture: &Picture) -> Result<()> {
+        if self.pinged.elapsed() > Duration::from_millis(200) {
+            self.ping()?;
+        }
+        let part_of = |all: &Picture, part: usize| {
+            let mut colors = [[0; 3]; PART];
+            let from = &all[part * PART..LIGHTS.min((part + 1) * PART)];
+            colors[..from.len()].copy_from_slice(from);
+            colors
+        };
+        // Not known until everything has arrived.
+        let old = self.shown.take();
+        let mut changed = false;
+        for part in 0..PARTS {
+            let colors = part_of(picture, part);
+            if old.as_ref().is_none_or(|old| part_of(old, part) != colors) {
+                accepted(self.dev.write(Write::Light { part: part as u8, colors })?)?;
+                changed = true;
             }
-            Err(error) if attempt == TRIES => return Err(error),
-            Err(error) => writeln!(out, "Try {attempt}: {error}")?,
         }
-        attempt += 1;
-        pause(Duration::from_millis(100));
+        if changed {
+            accepted(self.dev.write(Write::Show)?)?;
+        }
+        self.shown = Some(*picture);
+        Ok(())
+    }
+
+    /// Waits and keeps the driver layer meanwhile. It lapses without pings.
+    pub fn hold(&mut self, time: Duration) -> Result<()> {
+        let step = Duration::from_millis(200);
+        for _ in 0..time.as_millis() / step.as_millis() {
+            (self.pause)(step);
+            self.ping()?;
+        }
+        Ok(())
+    }
+
+    /// A short wait between pictures.
+    pub(super) fn rest(&self, time: Duration) {
+        (self.pause)(time);
+    }
+
+    /// The keyboard can ignore the driver layer at first, right after it wakes up,
+    /// as BrianLima/GK64-RGB found on another GK64. So this tries until a picture is
+    /// taken. The later tries also turn live lighting on, which a sibling needs.
+    fn enter(&mut self, out: &mut impl Out) -> Result<()> {
+        for attempt in 1.. {
+            let mut once = || {
+                self.ping()?;
+                self.dev.write(Write::Driver)?;
+                if attempt > TRIES / 2 {
+                    // Went unanswered here so far. The picture shows if it worked.
+                    let _ = self.dev.write(Write::Live);
+                }
+                self.show(&DARK)
+            };
+            match once() {
+                Ok(()) => break,
+                Err(error) if attempt == TRIES => return Err(error),
+                Err(error) => writeln!(out, "Try {attempt}: {error}")?,
+            }
+            (self.pause)(Duration::from_millis(100));
+        }
+        Ok(())
     }
 }
 
-fn hold(dev: &mut impl Port, pause: &impl Fn(Duration)) -> Result<()> {
-    // 5 s, with a ping every 200 ms. GK6X pings after 300.
-    for _ in 0..25 {
-        pause(Duration::from_millis(200));
-        dev.write(Write::Ping)?;
+fn accepted(page: Page) -> Result<()> {
+    if page[2] != 1 {
+        return Err(Error::other(format!("The keyboard refused a picture: {}", hex(&page[..8]))));
     }
     Ok(())
 }
 
-fn show(dev: &mut impl Port, pause: &impl Fn(Duration), out: &mut impl Out) -> Result<()> {
-    let head = |page: &Page| hex(&page[..8]);
-    let light = enter(dev, pause, out)?;
-    writeln!(out, "Light    {}  show {}", head(&light[0]), head(&light[1]))?;
-    writeln!(out, "Now only Escape should be lit, in cyan. Try a few letters, not Enter")?;
-    hold(dev, pause)?;
-    let start = Instant::now();
-    for _ in 0..FRAMES {
-        picture(dev)?;
-    }
-    let rate = f64::from(FRAMES) / start.elapsed().as_secs_f64().max(1e-6);
-    writeln!(out, "Speed    {rate:.1} pictures per second")
+/// Checks the model, runs `body` on the driver layer, and always goes back.
+pub fn with_lights<P: Port, O: Out>(
+    dev: &mut P,
+    pause: impl Fn(Duration),
+    out: &mut O,
+    body: impl FnOnce(&mut Lights<P>, &mut O) -> Result<()>,
+) -> Result<()> {
+    known(dev)?;
+    writeln!(out, "Hands off the keyboard for 3 seconds")?;
+    // A key that is down during the switch could stay down, also the Enter that started this.
+    pause(Duration::from_secs(3));
+    let mut lights = Lights { dev, pause: &pause, shown: None, pinged: Instant::now() };
+    // Dark at the end: the owner saw the last picture stay on, and a reactive effect
+    // may only redraw the keys that are pressed.
+    let shown = lights.enter(out).and_then(|()| body(&mut lights, out)).and_then(|()| lights.show(&DARK));
+    finish(dev, &pause, shown, out)
+}
+
+/// Lights Escape for a few seconds and measures the speed.
+pub fn test(dev: &mut impl Port, pause: impl Fn(Duration), out: &mut impl Out) -> Result<()> {
+    with_lights(dev, pause, out, |lights, out| {
+        let mut one = DARK;
+        one[ESCAPE] = CYAN;
+        lights.show(&one)?;
+        writeln!(out, "Now only Escape should be lit, in cyan")?;
+        lights.hold(Duration::from_secs(5))?;
+        for (name, other) in [("one key", DARK), ("all keys", [CYAN; LIGHTS])] {
+            lights.show(&other)?;
+            let start = Instant::now();
+            for frame in 0..FRAMES {
+                // All differ from the one before, and all keys only between dim colors.
+                let level = 40 + frame as u8 % 2 * 20;
+                let mut next = other;
+                if other == DARK {
+                    next[ESCAPE] = [level; 3];
+                } else {
+                    next = [[level; 3]; LIGHTS];
+                }
+                lights.show(&next)?;
+            }
+            let rate = f64::from(FRAMES) / start.elapsed().as_secs_f64().max(1e-6);
+            writeln!(out, "Changing {name}: {rate:.1} pictures per second")?;
+        }
+        Ok(())
+    })
 }
 
 fn back(dev: &mut impl Port, pause: &impl Fn(Duration)) -> Result<()> {
@@ -170,16 +250,6 @@ fn back(dev: &mut impl Port, pause: &impl Fn(Duration)) -> Result<()> {
         pause(Duration::from_millis(200));
     }
     result
-}
-
-/// Lights one key for a few seconds, then always goes back to the base layer.
-pub fn test(dev: &mut impl Port, pause: impl Fn(Duration), out: &mut impl Out) -> Result<()> {
-    known(dev)?;
-    writeln!(out, "Hands off the keyboard. It starts in 3 seconds and takes about 10")?;
-    // A key that is down during the switch could stay down, also the Enter that started this.
-    pause(Duration::from_secs(3));
-    let shown = show(dev, &pause, out);
-    finish(dev, &pause, shown, out)
 }
 
 fn known(dev: &mut impl Port) -> Result<()> {
@@ -216,6 +286,7 @@ mod tests {
         sent: Vec<Write>,
         /// Writes that fail, by position.
         fail: Vec<usize>,
+        refuse: bool,
         waited: std::rc::Rc<Cell<Duration>>,
         first_write: Option<Duration>,
     }
@@ -250,7 +321,11 @@ mod tests {
             if self.fail.contains(&(self.sent.len() - 1)) {
                 return Err(Error::other("broken"));
             }
-            what.request()
+            let mut page = what.request()?;
+            if page[0] == 0x1a {
+                page[2] = u8::from(!self.refuse);
+            }
+            Ok(sealed(page))
         }
     }
 
@@ -270,8 +345,8 @@ mod tests {
         assert_eq!(board.sent[..2], [Write::Ping, Write::Driver]);
         assert_eq!(board.sent.last(), Some(&Write::Base));
         assert_eq!(board.sent.iter().filter(|w| **w == Write::Base).count(), 1);
-        assert_eq!(board.sent.iter().filter(|w| **w == Write::Show).count(), 31);
-        assert!(out.contains("Back on the base layer") && out.contains("Speed"));
+        assert_eq!(board.sent.iter().filter(|w| **w == Write::Show).count(), 2 + 30 + 2 + 30 + 1);
+        assert!(out.contains("Back on the base layer") && out.contains("per second"));
     }
 
     #[test]
@@ -293,7 +368,7 @@ mod tests {
             let (result, out) = run(&mut board);
             assert_eq!(result.is_ok(), at < enter, "{at}");
             if at < enter {
-                assert!(out.contains("Accepted on try 2, live not sent"), "{out}");
+                assert!(out.contains("Try 1") && !out.contains("Try 2"), "{out}");
             } else {
                 assert_eq!(board.sent.len(), at + 2, "stops at once");
             }
@@ -310,6 +385,40 @@ mod tests {
     }
 
     #[test]
+    fn sends_only_what_changed() {
+        let mut board = Board { model: 9, ..Default::default() };
+        let mut last = DARK;
+        last[131] = CYAN;
+        with_lights(&mut board, |_| (), &mut vec![], |lights, _| {
+            lights.dev.sent.clear();
+            lights.show(&DARK)?;
+            assert!(lights.dev.sent.is_empty(), "the same again");
+            lights.show(&last)?;
+            let mut colors = [[0; 3]; PART];
+            colors[5] = CYAN;
+            assert_eq!(lights.dev.sent, [Write::Light { part: 9, colors }, Write::Show]);
+            // After an error the next picture is sent whole.
+            lights.dev.fail = vec![2];
+            assert!(lights.show(&DARK).is_err());
+            lights.dev.sent.clear();
+            lights.dev.fail.clear();
+            lights.show(&DARK)?;
+            assert_eq!(lights.dev.sent.len(), PARTS + 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_refused_picture_is_an_error() {
+        let mut board = Board { model: 9, refuse: true, ..Default::default() };
+        assert!(run(&mut board).0.unwrap_err().to_string().contains("refused"));
+        assert_eq!(board.sent.last(), Some(&Write::Base));
+        assert_eq!(board.sent.iter().filter(|w| **w == Write::Driver).count(), 8);
+        assert_eq!(board.sent.iter().filter(|w| **w == Write::Live).count(), 4);
+    }
+
+    #[test]
     fn requests_are_exact() {
         for (what, head) in [
             (Write::Base, [0x0b, 1]), (Write::Driver, [0x0b, 5]), (Write::Ping, [0x0c, 0]), (Write::Show, [0x1a, 2]),
@@ -319,18 +428,19 @@ mod tests {
             assert!(page[2..6].iter().chain(&page[8..]).all(|&b| b == 0));
             assert_eq!(page[6..8], packet_crc(&page));
         }
-        // Light 15 is at byte 60, the 4th byte of part 1.
-        let part = |part| Write::Light { light: 15, color: CYAN, part }.request();
+        let mut colors = [[0; 3]; PART];
+        colors[1] = CYAN;
+        let part = |part| Write::Light { part, colors }.request();
         let page = part(1).unwrap();
         assert_eq!(page[..6], [0x1a, 1, 56, 0, 0, 56]);
-        assert_eq!(page[8..16], [0, 0, 0, 0, 0x64, 0xe1, 0xd2, 100]);
-        assert_eq!(part(9).unwrap()[..6], [0x1a, 1, 0xf8, 1, 0, 24]);
+        assert_eq!(page[8..20], [0, 0, 0, 100, 0x64, 0xe1, 0xd2, 100, 0, 0, 0, 100]);
+        let page = part(9).unwrap();
+        assert_eq!(page[..6], [0x1a, 1, 0xf8, 1, 0, 24]);
+        assert!(page[32..].iter().all(|&b| b == 0));
+        assert!(part(10).is_err());
         let page = Write::Live.request().unwrap();
         assert_eq!(page[..6], [0x17, 1, 0, 0, 0, 9]);
         assert_eq!(page[8..18], [0xf0, 1, 20, 3, 0, 0, 0, 0, 0xff, 0]);
-        assert!(part(0).unwrap()[8..].iter().all(|&b| b == 0));
-        assert!(part(10).is_err());
-        assert!(Write::Light { light: 132, color: CYAN, part: 0 }.request().is_err());
     }
 
     #[test]
