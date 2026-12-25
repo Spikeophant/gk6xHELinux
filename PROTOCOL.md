@@ -574,3 +574,17 @@ the first data byte of the 64-byte report:
 - `aa 10` begins and `aa 11` ends.
 - `aa 17` with 56 at 5, then one digit per byte from 8: year 4, month 2, weekday 1
   (Sunday 0), day 2, hour 2 (24 hours), minute 2, second 2.
+
+Pictures of the screen, from the web tool, observed on 2026-12-24 with one picture:
+- `aa 12` with 56 at 5, between begin and end: width at 20 and height at 22 of the
+  reply, both little endian. This one is 200 by 480.
+- `aa 1b` with 56 at 5 begins. `aa 1d` with 1 at 5 and the number of 64 KiB blocks at
+  8 erases, and the tool then waits 500 ms per block. `aa 1e` writes: address at
+  2 to 4, little endian, length at 5, up to 56 bytes from 8. `aa 1a` leaves, then the
+  clock is set and `aa 11` ends.
+- A picture is four zero bytes, then RGB565, high byte first, row by row from the
+  upper left. It is not turned or mirrored.
+- 3429 writes took about 9 seconds. Every reply repeated the whole request.
+- After erasing 3 blocks and writing 192004 bytes, other pictures had turned white
+  too. Erased flash reads as white, so the erase probably covers more than it was
+  asked for. Not proven.

@@ -52,7 +52,7 @@ with evidence, distinguishing vendor code from actual wired observations.
 - IF68 screen (src/screen.rs): aa e2 (ask) and aa e0 (open) worked live on
   2026-12-24. aa 10, 17 and 11 set its clock, which passed live too. The owner allowed
   replacing its pictures and GIFs without a backup on 2026-12-24, and does not
-  mind wear. aa 12, 1b, 1d, 1e and 1a replace picture 1, not tried live yet.
+  mind wear. aa 12, 1b, 1d, 1e and 1a replace picture 1, which passed live.
 - Match the exact USB interface and feature descriptor. Confirm identity before
   settings reads. Never select by hidraw number alone.
 - Keep original captures private, immutable by convention and outside git.

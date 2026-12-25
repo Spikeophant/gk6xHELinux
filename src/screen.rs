@@ -2,7 +2,9 @@
 //! its first picture.
 //! Source: getScreenMode, openScreenMode and syncTime in Yunzii's web tool,
 //! 2026-12-24. The tool has no request to close the screen again.
+use crate::if68::IF68;
 use crate::live_via::{differs, record};
+use crate::theme::Rgb;
 use crate::via::{self, Board, Report, State};
 use crate::{Page, Result, Usb, hex};
 use serde_json::Value;
@@ -452,7 +454,7 @@ impl Size {
 }
 
 /// Four zero bytes, then RGB565 with the high byte first, row by row.
-fn encode(size: Size, color: impl Fn(u16, u16) -> [u8; 3]) -> Vec<u8> {
+fn encode(size: Size, color: impl Fn(u16, u16) -> Rgb) -> Vec<u8> {
     let mut out = vec![0; 4];
     for y in 0..size.height {
         for x in 0..size.width {
@@ -464,17 +466,18 @@ fn encode(size: Size, color: impl Fn(u16, u16) -> [u8; 3]) -> Vec<u8> {
 }
 
 /// A different color in each corner, so a turned or mirrored picture shows.
-fn corners(size: Size) -> Vec<u8> {
+pub fn corners(size: Size) -> Vec<Rgb> {
     let Size { width, height } = size;
     let side = width.min(height) / 3;
-    encode(size, |x, y| match (x < side, x >= width - side, y < side, y >= height - side) {
+    let color = |x, y| match (x < side, x >= width - side, y < side, y >= height - side) {
         (true, _, true, _) => [255, 0, 0],
         (_, true, true, _) => [0, 255, 0],
         (true, _, _, true) => [0, 0, 255],
         (_, true, _, true) => [255, 255, 255],
         // purple-main of CyberPastel.
         _ => [0x78, 0x50, 0xdc],
-    })
+    };
+    (0..height).flat_map(|y| (0..width).map(move |x| color(x, y))).collect()
 }
 
 fn read_size(panel: &mut impl Panel) -> Result<Size> {
@@ -501,12 +504,17 @@ fn upload(
         send(panel, "Begin", &Frame::pictures())?;
         send(panel, "Erase", &Frame::erase(blocks))?;
         pause(Duration::from_millis(500) * blocks.into());
-        let mut repeated = 0;
-        for (n, chunk) in data.chunks(CHUNK).enumerate() {
+        // Erased flash is all ones, which is white, so white need not be sent.
+        let inked = data.chunks(CHUNK).enumerate().filter(|(_, chunk)| chunk.iter().any(|&b| b != 0xff));
+        let mut sent = 0;
+        for (n, chunk) in inked {
             let frame = Frame::data(n * CHUNK, chunk);
-            repeated += usize::from(send(panel, "Picture", &frame)? == *frame.bytes());
+            if send(panel, "Picture", &frame)? != *frame.bytes() {
+                return Err(Error::other("The screen repeated a part of the picture wrongly"));
+            }
+            sent += 1;
         }
-        let _ = writeln!(out, "Picture    {repeated} of {} parts repeated exactly", data.len().div_ceil(CHUNK));
+        let _ = writeln!(out, "Picture    {sent} of {} parts sent, the rest is white", data.len().div_ceil(CHUNK));
         Ok(())
     };
     let filled = fill();
@@ -516,11 +524,13 @@ fn upload(
     filled.and(left).and(end).map(|_| ())
 }
 
-/// Puts a test picture in the first place, and says how long it took.
-pub fn picture_test<P: Port, L: Panel>(
+/// Replaces the first picture, and says how long it took. `paint` gives one
+/// color per pixel, row by row. White is quick, everything else is slow.
+pub fn picture<P: Port, L: Panel>(
     connect: impl FnMut() -> Result<P>,
     panel: impl FnMut() -> Result<Option<L>>,
     board: &Board,
+    paint: impl FnOnce(Size) -> Vec<Rgb>,
     now: impl Fn() -> Result<Moment>,
     save: impl FnOnce(&Value) -> Result<()>,
     pause: impl Fn(Duration),
@@ -531,16 +541,32 @@ pub fn picture_test<P: Port, L: Panel>(
         let size = read_size(panel)?;
         let _ = writeln!(out, "Size       {} by {}", size.width, size.height);
         let start = std::time::Instant::now();
-        upload(panel, size, &corners(size), &now, &pause, out)?;
+        let pixels = paint(size);
+        if pixels.len() != size.pixels() {
+            return Err(Error::other("The picture does not fit the screen"));
+        }
+        let color = |x, y| pixels[usize::from(y) * usize::from(size.width) + usize::from(x)];
+        upload(panel, size, &encode(size, color), &now, &pause, out)?;
         let _ = writeln!(out, "Uploaded   in {:.1} seconds", start.elapsed().as_secs_f32());
         Ok(())
     })
 }
 
+/// `picture` on the real keyboard.
+pub fn show_picture(paint: impl FnOnce(Size) -> Vec<Rgb>, out: &mut impl Out) -> Result<()> {
+    let keep = |v: &Value| {
+        let path = crate::backup_path("if68")?;
+        crate::save(&path, v)?;
+        eprintln!("Restore with  gk68 if68-restore {path}");
+        Ok(())
+    };
+    let connect = || via::Device::open(&IF68);
+    picture(connect, via::Lcd::open, &IF68, paint, Moment::now, keep, std::thread::sleep, out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::if68::IF68;
     use crate::live_via::Write;
     use std::cell::{Cell, RefCell};
 
@@ -682,20 +708,24 @@ mod tests {
             }
             let mut reply = page;
             if page[1] == 0x12 {
-                reply[20..24].copy_from_slice(&[SIZE.width as u8, 0, 64, 1]);
+                reply[20..24].copy_from_slice(&[200, 0, 0xe0, 1]);
             }
             frame.answer(&reply).unwrap()
         }
     }
 
-    const SIZE: Size = Size { width: 172, height: 320 };
+    const SIZE: Size = Size { width: 200, height: 480 };
 
     fn try_picture(fails: Option<u8>) -> (std::result::Result<(), String>, Vec<Page>, String) {
+        try_paint(corners, fails)
+    }
+
+    fn try_paint(paint: fn(Size) -> Vec<Rgb>, fails: Option<u8>) -> (std::result::Result<(), String>, Vec<Page>, String) {
         let board = Board1 { open: Cell::new(true), ..Board1::default() };
         let (got, mut out) = (RefCell::new(vec![]), vec![]);
         let panel = || Ok(Some(FakePanel(&got, fails)));
         let keep = |_: &Value| panic!("nothing to save");
-        let result = picture_test(|| Ok(Handle(&board)), panel, &IF68, || Ok(TIME), keep, |_| (), &mut out);
+        let result = picture(|| Ok(Handle(&board)), panel, &IF68, paint, || Ok(TIME), keep, |_| (), &mut out);
         (result.map_err(|e| e.to_string()), got.into_inner(), String::from_utf8(out).unwrap())
     }
 
@@ -703,13 +733,13 @@ mod tests {
     fn a_picture_arrives_whole_and_in_the_order_of_the_web_tool() {
         let (result, sent, out) = try_picture(None);
         result.unwrap();
-        assert!(out.contains("172 by 320") && out.contains("1966 of 1966 parts"), "{out}");
+        assert!(out.contains("200 by 480") && out.contains("of 3429 parts"), "{out}");
         let mut commands: Vec<u8> = sent.iter().map(|page| page[1]).collect();
         commands.dedup();
         assert_eq!(commands, [0x10, 0x12, 0x11, 0x1b, 0x1d, 0x1e, 0x1a, 0x10, 0x17, 0x11]);
         let erase = sent.iter().find(|page| page[1] == 0x1d).unwrap();
-        assert_eq!(erase[..10], [0xaa, 0x1d, 0, 0, 0, 1, 0, 0, 2, 0]);
-        let mut flash = vec![0xff; 2 * BLOCK];
+        assert_eq!(erase[..10], [0xaa, 0x1d, 0, 0, 0, 1, 0, 0, 3, 0]);
+        let mut flash = vec![0xff; 3 * BLOCK];
         for page in sent.iter().filter(|page| page[1] == 0x1e) {
             let at = usize::from(page[2]) | usize::from(page[3]) << 8 | usize::from(page[4]) << 16;
             let len = usize::from(page[5]);
@@ -717,13 +747,28 @@ mod tests {
             assert!(flash[at..at + len].iter().all(|&b| b == 0xff), "written twice");
             flash[at..at + len].copy_from_slice(&page[8..8 + len]);
         }
-        let end = 4 + 172 * 320 * 2;
-        assert_eq!(flash[..end], corners(SIZE));
+        let end = 4 + 200 * 480 * 2;
         assert!(flash[end..].iter().all(|&b| b == 0xff));
-        let pixel = |x: usize, y: usize| &flash[4 + (y * 172 + x) * 2..][..2];
-        assert_eq!([pixel(0, 0), pixel(171, 0)], [[0xf8, 0], [0x07, 0xe0]]);
-        assert_eq!([pixel(0, 319), pixel(171, 319)], [[0, 0x1f], [0xff, 0xff]]);
-        assert_eq!((flash[..4].to_vec(), pixel(86, 160)), (vec![0; 4], &[0x7a, 0x9b][..]));
+        let pixel = |x: usize, y: usize| &flash[4 + (y * 200 + x) * 2..][..2];
+        assert_eq!([pixel(0, 0), pixel(199, 0)], [[0xf8, 0], [0x07, 0xe0]]);
+        assert_eq!([pixel(0, 479), pixel(199, 479)], [[0, 0x1f], [0xff, 0xff]]);
+        assert_eq!((flash[..4].to_vec(), pixel(100, 240)), (vec![0; 4], &[0x7a, 0x9b][..]));
+        // Every pixel, also those that were left out because they are white.
+        let colors = corners(SIZE);
+        let expected = encode(SIZE, |x, y| colors[usize::from(y) * 200 + usize::from(x)]);
+        assert_eq!(flash[..end], expected);
+    }
+
+    #[test]
+    fn white_is_left_out() {
+        let (result, sent, out) = try_paint(|size| vec![[255; 3]; size.pixels()], None);
+        result.unwrap();
+        // The first part has the four zero bytes in front.
+        assert!(out.contains("1 of 3429 parts"), "{out}");
+        assert_eq!(sent.iter().filter(|page| page[1] == 0x1e).count(), 1);
+        let (result, sent, _) = try_paint(|_| vec![[0; 3]; 7], None);
+        assert!(result.unwrap_err().contains("does not fit"));
+        assert!(sent.iter().all(|page| page[1] != 0x1d), "nothing was erased");
     }
 
     #[test]

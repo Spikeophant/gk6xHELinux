@@ -145,7 +145,13 @@ it again.
 of this computer. The window has a button for it. Both need the second line of `70-if68.rules`.
 
 `gk68 if68-picture-test --write` replaces the first picture on the screen with a
-test picture. The old one cannot be saved.
+test picture. The other pictures may turn white. None of them can be saved.
+
+`gk68-notify send APP TITLE BODY` shows a message in place of the first picture.
+Fn+O goes to the pictures. `gk68-notify preview FILE.ppm APP TITLE BODY` draws it
+to a file and does not touch the keyboard. Build both with
+`cargo build --workspace --locked`. The text stays on the keyboard until something
+replaces it.
 
 ## Limits
 

@@ -1,0 +1,9 @@
+[package]
+name = "gk68-notify"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gk68 = { path = ".." }
+# The window toolkit uses the same one, so it is built only once.
+cosmic-text = "0.15"

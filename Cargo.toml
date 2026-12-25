@@ -6,9 +6,9 @@ edition = "2024"
 [dependencies]
 serde_json = "1"
 
-# The GUI is a separate crate, so the command line keeps one dependency.
+# The GUI and gk68-notify are separate crates, so the command line keeps one dependency.
 [workspace]
-members = ["gui"]
+members = ["gui", "notify"]
 default-members = ["."]
 
 # The window is drawn on the CPU. Unoptimized, one frame takes about half a

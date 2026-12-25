@@ -77,21 +77,7 @@ fn main() -> Result<()> {
             )?;
         }
         [cmd, flag] if cmd == "if68-picture-test" && flag == "--write" => {
-            let keep = |v: &Value| {
-                let path = backup_path("if68")?;
-                save(&path, v)?;
-                println!("Restore with  gk68 if68-restore {path}");
-                Ok(())
-            };
-            screen::picture_test(
-                || via::Device::open(&IF68),
-                via::Lcd::open,
-                &IF68,
-                screen::Moment::now,
-                keep,
-                std::thread::sleep,
-                &mut io::stdout(),
-            )?;
+            screen::show_picture(screen::corners, &mut io::stdout())?;
             println!("Press Fn+O to see it. Which color is in which corner?");
         }
         [cmd, path] if cmd == "if68-restore" => {

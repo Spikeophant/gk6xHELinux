@@ -728,6 +728,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gk68-notify"
+version = "0.1.0"
+dependencies = [
+ "cosmic-text",
+ "gk68",
+]
+
+[[package]]
 name = "glam"
 version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
