@@ -3,8 +3,10 @@
 //! Sources: wgwoods' notes and pixeltris/GK6X, see PROTOCOL.md.
 pub mod counts;
 pub mod keys;
+pub mod learn;
 pub mod light;
 pub mod map;
+pub mod remap;
 pub mod saved;
 use crate::{Page, Result, Usb, find, hex, state_dir, take_turn};
 use std::ffi::{CString, c_int, c_void};
@@ -216,10 +218,21 @@ impl light::Port for Device {
 impl Link for Device {
     fn read(&mut self, what: Read) -> Result<Page> {
         // Something else is talking to it, or an old answer is left over.
-        if self.next(0)?.is_some() {
+        if !matches!(what, Read::Counts { .. }) && self.next(0)?.is_some() {
             return Err(Error::other("Unexpected data from the keyboard. Close other configurators"));
         }
         self.send(&what.request())?;
+        if let Read::Counts { .. } = what {
+            // Read while keys are pressed, so other packets can come in between.
+            for _ in 0..20 {
+                match self.next(1000)? {
+                    Some(page) if page[..2] != [4, 1] => continue,
+                    Some(page) => return Ok(page),
+                    None => break,
+                }
+            }
+            return Err(Error::other("Counts: no answer"));
+        }
         self.next(1000)?.ok_or_else(|| Error::other(format!("{what:?}: no answer")))
     }
 }

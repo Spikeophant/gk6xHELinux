@@ -28,6 +28,22 @@ const RUNS: &[(usize, &[u8])] = &[
 /// Fn has no usage. 0 is not one either.
 const FN: u8 = 0;
 
+/// Number of each key in the order of RUNS, as the keyboard counts and stores them.
+/// Found with semitek-learn on 2026-12-25. K was pressed for Escape then, so from K
+/// on all came one key late and were moved back. Escape is the one left over.
+const NUMBERS: [u8; 64] = [
+    47, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 51, 52, 48, //
+    49, 26, 32, 14, 27, 29, 34, 30, 18, 24, 25, 53, 54, 55, //
+    62, 10, 28, 13, 15, 16, 17, 19, 20, 21, 56, 57, 46, //
+    3, 35, 33, 12, 31, 11, 23, 22, 59, 60, 61, 7, 87, 81, //
+    2, 5, 4, 50, 0, 8, 85, 86, 84,
+];
+
+/// Number and binding of every key, in reading order.
+pub fn numbered() -> impl Iterator<Item = (usize, u32)> {
+    NUMBERS.iter().zip(keys()).map(|(&number, (_, key))| (usize::from(number), key))
+}
+
 /// Light and binding of every key, in reading order.
 pub fn keys() -> impl Iterator<Item = (usize, u32)> {
     RUNS.iter().flat_map(|&(first, usages)| {
@@ -59,6 +75,18 @@ mod tests {
         assert!(all.iter().all(|(_, key)| BASE.contains(key)));
         all.sort_by_key(|k| k.1);
         all.dedup_by_key(|k| k.1);
+        assert_eq!(all.len(), 64);
+    }
+
+    #[test]
+    fn every_key_has_its_own_number() {
+        let mut all: Vec<_> = numbered().collect();
+        let number = |usage: u32| all.iter().find(|k| k.1 == usage << 8).unwrap().0;
+        // Seen without the shift: 1, Q, A, J. With it: K, L, Enter, Space, Right.
+        assert_eq!([0x1e, 0x14, 0x04, 0x0d].map(number), [36, 26, 10, 19]);
+        assert_eq!([0x0e, 0x0f, 0x28, 0x2c, 0x4f].map(number), [20, 21, 46, 50, 84]);
+        all.sort();
+        all.dedup_by_key(|k| k.0);
         assert_eq!(all.len(), 64);
     }
 

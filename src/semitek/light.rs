@@ -1,5 +1,6 @@
 //! Live lighting on the driver layer, which GK6X says works only while a
 //! program is connected. Sends nothing that is known to change a saved layer.
+use super::remap::KeyBlock;
 use super::saved::Block;
 use super::{Link, identify, packet_crc};
 use crate::{Page, Result, hex};
@@ -48,6 +49,9 @@ pub enum Write {
     /// Erases the lighting of layer 3, not its keys.
     EraseLighting,
     StoreLighting(Block),
+    /// Erases the keys of layer 3, so they are the built-in ones.
+    EraseKeys,
+    StoreKeys(KeyBlock),
 }
 
 impl Write {
@@ -63,6 +67,8 @@ impl Write {
             Write::Layer3 => [0x0b, LAYER3],
             Write::EraseLighting => [0x21, LAYER3],
             Write::StoreLighting(_) => [0x27, LAYER3],
+            Write::EraseKeys => [0x21, LAYER3],
+            Write::StoreKeys(_) => [0x22, LAYER3],
         };
         page[..2].copy_from_slice(&head);
         if self == Write::Live {
@@ -72,6 +78,17 @@ impl Write {
         if self == Write::EraseLighting {
             // The kind of data. 1 is keys and 4 is macros.
             page[2] = 6;
+        }
+        if self == Write::EraseKeys {
+            page[2] = 1;
+        }
+        if let Write::StoreKeys(block) = self {
+            page[2..4].copy_from_slice(&block.offset.to_le_bytes());
+            // Not at 5, as it is for lighting.
+            page[4] = 56;
+            for (out, key) in page[8..].chunks_exact_mut(4).zip(block.keys) {
+                out.copy_from_slice(&key.to_le_bytes());
+            }
         }
         if let Write::StoreLighting(block) = self {
             page[2..4].copy_from_slice(&block.offset.to_le_bytes());
@@ -100,8 +117,8 @@ impl Write {
     /// ready for it, and is tried again, so that waits less.
     pub(super) fn patience(self) -> Duration {
         Duration::from_millis(match self {
-            Write::EraseLighting => 5000,
-            Write::Base | Write::Driver | Write::Layer3 | Write::Ping | Write::StoreLighting(_) => 1000,
+            Write::EraseLighting | Write::EraseKeys => 5000,
+            Write::Base | Write::Driver | Write::Layer3 | Write::Ping | Write::StoreLighting(_) | Write::StoreKeys(_) => 1000,
             Write::Live | Write::Light { .. } | Write::Show => 250,
         })
     }
@@ -175,6 +192,14 @@ impl<P: Port> Lights<'_, P> {
             self.ping()?;
         }
         Ok(())
+    }
+
+    /// Presses of every key. Keeps the driver layer.
+    pub(super) fn counts(&mut self) -> Result<[u32; super::counts::KEYS]> {
+        if self.pinged.elapsed() > Duration::from_millis(200) {
+            self.ping()?;
+        }
+        super::counts::read(self.dev)
     }
 
     /// A short wait between pictures.
@@ -356,24 +381,25 @@ pub(super) fn finish(dev: &mut impl Port, pause: &impl Fn(Duration), shown: Resu
     shown
 }
 
+/// A simulated keyboard.
 #[cfg(test)]
-mod tests {
+pub(super) mod fake {
     use super::super::Read;
     use super::*;
     use std::cell::Cell;
 
     #[derive(Default)]
-    struct Board {
-        model: u8,
-        sent: Vec<Write>,
+    pub struct Board {
+        pub model: u8,
+        pub sent: Vec<Write>,
         /// Writes that fail, by position.
-        fail: Vec<usize>,
-        refuse: bool,
-        waited: std::rc::Rc<Cell<Duration>>,
-        first_write: Option<Duration>,
+        pub fail: Vec<usize>,
+        pub refuse: bool,
+        pub waited: std::rc::Rc<Cell<Duration>>,
+        pub first_write: Option<Duration>,
     }
 
-    fn sealed(mut page: Page) -> Page {
+    pub fn sealed(mut page: Page) -> Page {
         let sum = packet_crc(&page);
         page[6..8].copy_from_slice(&sum);
         page
@@ -384,7 +410,7 @@ mod tests {
             let mut page = what.request();
             page[2] = 1;
             let mut data = match what {
-                Read::Counts { .. } => unreachable!(),
+                Read::Counts { .. } => return Ok(sealed(page)),
                 Read::Firmware => [0x10, 0x64, 0x20, 0x90, 5, 1, 0, 0],
                 Read::Model => [self.model, 0, 0x26, 0x27, 0xff, 0xff, 0, 0],
             };
@@ -409,11 +435,19 @@ mod tests {
                 0x1a => page[2] = u8::from(!self.refuse),
                 0x21 => page[1] = 0,
                 0x27 => page[1] = u8::from(!self.refuse),
+                0x22 => page[1] = u8::from(self.refuse),
                 _ => (),
             }
             Ok(sealed(page))
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::{Board, sealed};
+    use super::*;
+    use std::cell::Cell;
 
     fn run(board: &mut Board) -> (Result<()>, String) {
         let waited = board.waited.clone();

@@ -28,8 +28,9 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   68s with the same protocol can follow.
 
 - GK64 storage: `semitek-save FILE --write` stored CyberPastel on layer 3 on 2026-12-25 and
-  the keyboard confirmed all blocks. Open: how it looks, and after a replug. Next: find
-  the key numbers, then keys on layer 3, Fn, macros, notifications, music, the window.
+  the keyboard confirmed all blocks. It looks right and survives a replug. The key
+  numbers are known. `semitek-keys KEY=ACTION... --write` stored
+  Caps Lock as Escape on layer 3, whether it acts so is not confirmed yet. Next: Fn, macros, notifications, music, the window.
 
 ## Ideas from the owner, 2026-12-25
 One service for every board that has something to show: the IF68 page as now, live

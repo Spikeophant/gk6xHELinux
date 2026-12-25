@@ -16,7 +16,7 @@ unsafe extern "C" {
 
 /// Asks for typed text. False on anything else, or when time runs out.
 fn confirm_typed(text: &str, seconds: u64, check: impl Fn(&str) -> bool) -> Result<bool> {
-    println!("On the GK68, type  {text}  then Enter within {seconds} seconds to keep this.");
+    println!("On the keyboard, type  {text}  then Enter within {seconds} seconds to keep this.");
     println!("Do nothing, or press Enter alone, to undo it.");
     // Drop anything typed before the change. 0 is stdin and TCIFLUSH on Linux.
     if unsafe { tcflush(0, 0) } != 0 {
@@ -117,6 +117,14 @@ fn main() -> Result<()> {
             let counts = semitek::counts::read(&mut semitek::Device::open()?)?;
             let total: u64 = counts.iter().copied().map(u64::from).sum();
             println!("{total} presses on {} keys", counts.iter().filter(|c| **c != 0).count());
+            for (number, _) in counts.iter().enumerate().filter(|(n, c)| {
+                **c != 0 && !semitek::keys::numbered().any(|(key, _)| key == *n)
+            }) {
+                println!("Key {number} has presses but is not in our table");
+            }
+            for (number, key) in semitek::keys::numbered().filter(|(n, _)| counts[*n] == 0) {
+                println!("Key {number}, {}, has none", decode::binding(key));
+            }
         }
         [cmd, path, flag] if cmd == "semitek-save" && flag == "--write" => {
             let theme = theme::Theme::parse(&serde_json::from_slice(&fs::read(path)?)?)?;
@@ -125,14 +133,23 @@ fn main() -> Result<()> {
             let picture = semitek::keys::themed(&theme);
             semitek::saved::save(&mut dev, &picture, std::thread::sleep, &mut io::stdout())?;
         }
+        [cmd, changes @ .., flag] if cmd == "semitek-keys" && flag == "--write" => {
+            let keys = semitek::remap::Keys::parse(changes)?;
+            let mut dev = semitek::Device::open()?;
+            ignore_signals();
+            let confirm = |phrase: &str| confirm_typed(phrase, 60, |line| live_switch::same_typed(line, phrase));
+            semitek::remap::save(&mut dev, &keys, confirm, std::thread::sleep, &mut io::stdout())?;
+        }
         [cmd] if cmd == "semitek-identity" => {
             print!("{}", semitek::render(&semitek::identify(&mut semitek::Device::open()?)?));
         }
-        [cmd, flag] if (cmd == "semitek-light-test" || cmd == "semitek-map") && flag == "--write" => {
+        [cmd, flag] if ["semitek-light-test", "semitek-map", "semitek-learn"].contains(&cmd.as_str()) && flag == "--write" => {
             let mut dev = semitek::Device::open()?;
             ignore_signals();
             if cmd == "semitek-map" {
                 semitek::map::find(&mut dev, std::thread::sleep, &mut io::stdout())?;
+            } else if cmd == "semitek-learn" {
+                semitek::learn::learn(&mut dev, std::thread::sleep, &mut io::stdout())?;
             } else {
                 semitek::light::test(&mut dev, std::thread::sleep, &mut io::stdout())?;
             }
@@ -494,7 +511,7 @@ fn main() -> Result<()> {
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
                  | keymap FILE [--layer 0-3] KEY=ACTION... \
-                 | semitek-identity | semitek-light-test --write | semitek-map --write | semitek-theme FILE --write | semitek-save FILE --write | semitek-counts | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | if68-picture-test --write | if68-live-test --write | if68-switch-test --write | if68-erase-test --write | key-set KEY=ACTION... | key-restore FILE \
+                 | semitek-identity | semitek-light-test --write | semitek-map --write | semitek-learn --write | semitek-theme FILE --write | semitek-save FILE --write | semitek-counts | semitek-keys KEY=ACTION... --write | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | if68-picture-test --write | if68-live-test --write | if68-switch-test --write | if68-erase-test --write | key-set KEY=ACTION... | key-restore FILE \
                  | fn-test --write | fn-set [--mac] KEY=ACTION... | fn-restore FILE",
             ));
         }
