@@ -20,7 +20,12 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   old reactive lighting came back. Keys type as usual meanwhile. Changing one key
   runs at 56 pictures per second. `semitek-map --write` found the lights of
   all keys (src/semitek/keys.rs). `semitek-theme FILE --write` shows a theme for 20 s and
-  ran on 2026-12-25. Next is the service. Open: do the lights go back now that they are turned off first? The last picture had stayed. 68s with the same protocol can follow.
+  ran on 2026-12-25. `gk68-notify lights` (gk68-lights.service)
+  keeps a theme on. Live on 2026-12-25: it stepped aside for semitek-identity and stopped
+  cleanly. Not tried: replug, sleep, typing while it starts, hours of running. Next are
+  notifications, then music. The lights go
+  back to the saved ones since they are turned off first.
+  68s with the same protocol can follow.
 
 ## Ideas from the owner, 2026-12-25
 One service for every board that has something to show: the IF68 page as now, live

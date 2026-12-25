@@ -136,6 +136,11 @@ impl Drop for Device {
     }
 }
 
+/// Whether another program of ours waits for the keyboard.
+fn is_wanted() -> bool {
+    state_dir().is_ok_and(|dir| crate::waits(&dir.join("semitek.lock")))
+}
+
 impl Device {
     pub fn open() -> Result<Self> {
         let turn = take_turn(&state_dir()?.join("semitek.lock"), Duration::from_secs(5))?;

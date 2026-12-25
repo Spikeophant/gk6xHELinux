@@ -1,0 +1,14 @@
+[Unit]
+Description=CyberPastel on the lights of the GK64
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/gk68-notify lights
+Restart=on-failure
+RestartSec=10
+# It gives the keyboard its own lighting back first.
+TimeoutStopSec=15
+
+[Install]
+WantedBy=graphical-session.target

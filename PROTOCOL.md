@@ -665,7 +665,8 @@ least every 200 ms, and 0b 01 to go back.
   the difference is not known.
 - The owner watched the last run: only Escape lit, so it is light 0 here. The saved
   reactive lighting did not react meanwhile and came back by itself after 0b 01.
-  After a later run the last picture stayed on. Cause not known yet.
+  After a later run the last picture stayed on. Since then all lights are
+  turned off before 0b 01, and the owner says that is good.
   The color was cyan, so R G B is right, and keys typed as usual on the driver layer.
 
 Other people's findings, not confirmed here:

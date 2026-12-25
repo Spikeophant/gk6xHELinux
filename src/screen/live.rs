@@ -5,6 +5,7 @@ use super::*;
 use crate::qgif::Movie;
 
 mod stream;
+pub(crate) use stream::uptime;
 pub use stream::{Ended, Next, stream};
 
 const PER_SECOND: u8 = 10;

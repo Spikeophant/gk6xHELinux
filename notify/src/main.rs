@@ -1,5 +1,6 @@
-//! Shows messages on the screen of the Yunzii IF68.
+//! Shows messages on the screen of the Yunzii IF68, and lights the GK64.
 mod card;
+mod lights;
 mod page;
 mod watch;
 
@@ -9,6 +10,7 @@ use page::Page;
 use watch::Event;
 use std::ffi::c_int;
 use std::io::{self, Error, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 unsafe extern "C" {
     fn signal(number: c_int, handler: usize) -> usize;
@@ -23,6 +25,12 @@ fn finish_what_is_started() {
         signal(2, 1);
         signal(15, 1);
     }
+}
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn stop(_: c_int) {
+    STOP.store(true, Ordering::Relaxed);
 }
 
 fn save(file: &str, size: Size, pixels: &[gk68::theme::Rgb]) -> io::Result<()> {
@@ -93,6 +101,19 @@ fn main() -> io::Result<()> {
                 Some(_) => Err(Error::other(format!("busctl failed: {status}"))),
             }
         }
+        ["lights"] | ["lights", _] => {
+            let _only = gk68::claim_lights()?;
+            let theme = lights::theme(args.get(1).copied())?;
+            // SIGHUP, SIGINT and SIGTERM. The handler only stores to an atomic.
+            for number in [1, 2, 15] {
+                unsafe { signal(number, stop as extern "C" fn(c_int) as usize) };
+            }
+            println!("Lighting the keyboard with {}. Ctrl+C ends this.", theme.name());
+            let over = || STOP.load(Ordering::Relaxed);
+            let connect = || gk68::semitek::light::stream(lights::keep(&theme, &over));
+            lights::run(connect, &over, std::thread::sleep, &mut io::stdout());
+            Ok(())
+        }
         ["names"] => {
             println!("Names of apps that notify, for watch. Ctrl+C ends this.");
             let (_busctl, messages) = watch::listen(Event::message)?;
@@ -108,7 +129,7 @@ fn main() -> io::Result<()> {
             save(file, size, &page::sample(&mut fonts(), &message(app, title, body), size)?)
         }
         _ => Err(Error::other(
-            "Usage: gk68-notify page [APP...] | watch [APP...] | names | send APP TITLE BODY | preview NEW_FILE.ppm APP TITLE BODY | preview-page NEW_FILE.ppm APP TITLE BODY",
+            "Usage: gk68-notify page [APP...] | watch [APP...] | lights [THEME_FILE] | names | send APP TITLE BODY | preview NEW_FILE.ppm APP TITLE BODY | preview-page NEW_FILE.ppm APP TITLE BODY",
         )),
     }
 }

@@ -16,6 +16,7 @@ use std::path::Path;
 use std::time::Duration;
 
 mod live;
+pub(crate) use live::uptime;
 pub use live::{Ended, Next, erase_test, live_test, stream, switch_test};
 
 /// The web tool repeats the request at this pace until the screen is there.

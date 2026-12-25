@@ -61,7 +61,8 @@ with evidence, distinguishing vendor code from actual wired observations.
   after 1b: each of these froze a QK108.
 - Semitek GK6X (1ea7:0907, src/semitek.rs), starting with the owner's old GK64. It
   is identified, and semitek-light-test (0b 01, 0b 05, 0c, 17, 1a) lights one key on the
-  driver layer, accepted live on 2026-12-25. Key press packets (15, 18) are never shown. The owner approved on 2026-12-25 writing the saved
+  driver layer, accepted live on 2026-12-25. gk68-notify lights keeps a
+  theme there with the same writes. Key press packets (15, 18) are never shown. The owner approved on 2026-12-25 writing the saved
   layers of the GK64 without a backup, since no way to read them is known. The
   other rules still apply: the owner runs live writes, typed frames only, exact model
   and firmware, Enter and Fn locked. Try the driver layer first. Never send 03, it

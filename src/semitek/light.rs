@@ -252,6 +252,67 @@ fn back(dev: &mut impl Port, pause: &impl Fn(Duration)) -> Result<()> {
     result
 }
 
+/// What a program that goes on lighting the keyboard wants next.
+pub enum Next {
+    Same,
+    Show(Picture),
+    Stop,
+}
+
+/// Why it ended. The keyboard is on its saved lighting again each time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ended {
+    Stopped,
+    /// Another program of ours waits for the keyboard.
+    Wanted,
+    /// Nothing was sent for a while, as after sleep, so the driver layer is gone.
+    Lapsed,
+}
+
+/// How often `next` is asked and the keyboard hears from us.
+const TICK: Duration = Duration::from_millis(200);
+/// The driver layer is said to last about 2 s without a ping.
+const LAPSE: Duration = Duration::from_millis(1500);
+
+/// `clock` has to go on during sleep.
+fn stream_to(
+    dev: &mut impl Port,
+    pause: impl Fn(Duration),
+    clock: impl Fn() -> Duration,
+    wanted: impl Fn() -> bool,
+    mut next: impl FnMut() -> Next,
+) -> Result<Ended> {
+    let mut ended = Ended::Stopped;
+    with_lights(dev, pause, &mut std::io::sink(), |lights, _| {
+        let mut last = clock();
+        ended = loop {
+            if wanted() {
+                break Ended::Wanted;
+            }
+            match next() {
+                Next::Same => lights.ping()?,
+                Next::Show(picture) => lights.show(&picture)?,
+                Next::Stop => break Ended::Stopped,
+            }
+            lights.rest(TICK);
+            let now = clock();
+            if now.saturating_sub(last) > LAPSE {
+                break Ended::Lapsed;
+            }
+            last = now;
+        };
+        Ok(())
+    })?;
+    Ok(ended)
+}
+
+/// Lights the keyboard with what `next` gives, which has to be quick.
+pub fn stream(next: impl FnMut() -> Next) -> Result<Ended> {
+    let mut dev = super::Device::open()?;
+    let uptime = crate::screen::uptime;
+    stream_to(&mut dev, std::thread::sleep, uptime, super::is_wanted, next)
+}
+
 fn known(dev: &mut impl Port) -> Result<()> {
     let id = identify(dev)?;
     if !KNOWN.contains(&(id.model, id.firmware)) {
@@ -416,6 +477,40 @@ mod tests {
         assert_eq!(board.sent.last(), Some(&Write::Base));
         assert_eq!(board.sent.iter().filter(|w| **w == Write::Driver).count(), 8);
         assert_eq!(board.sent.iter().filter(|w| **w == Write::Live).count(), 4);
+    }
+
+    /// Runs with a clock that `jump` moves on once more at that tick.
+    fn streamed(board: &mut Board, jump: Option<u32>, want: u32, stop: u32) -> Result<Ended> {
+        let (time, ticks) = (Cell::new(Duration::ZERO), Cell::new(0));
+        let pause = |step| time.set(time.get() + step);
+        let clock = || {
+            let sleep = if jump.is_some_and(|at| ticks.get() >= at) { 60 } else { 0 };
+            time.get() + Duration::from_secs(sleep)
+        };
+        stream_to(board, pause, clock, || ticks.get() == want, || {
+            ticks.set(ticks.get() + 1);
+            match ticks.get() {
+                1 => Next::Show([CYAN; LIGHTS]),
+                n if n == stop => Next::Stop,
+                _ => Next::Same,
+            }
+        })
+    }
+
+    #[test]
+    fn a_stream_ends_for_the_right_reason() {
+        for (jump, want, stop, ended) in [
+            (None, 99, 5, Ended::Stopped), (None, 3, 5, Ended::Wanted), (Some(3), 99, 5, Ended::Lapsed),
+        ] {
+            let mut board = Board { model: 9, ..Default::default() };
+            assert_eq!(streamed(&mut board, jump, want, stop).unwrap(), ended);
+            assert_eq!(board.sent.last(), Some(&Write::Base), "{ended:?}");
+            // Dark at the start, the picture, dark at the end.
+            assert_eq!(board.sent.iter().filter(|w| **w == Write::Show).count(), 3);
+        }
+        // Pulled out: every write fails from then on.
+        let mut board = Board { model: 9, fail: (26..999).collect(), ..Default::default() };
+        assert!(streamed(&mut board, None, 99, 50).is_err());
     }
 
     #[test]

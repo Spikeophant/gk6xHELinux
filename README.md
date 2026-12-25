@@ -189,6 +189,19 @@ systemctl --user daemon-reload
 systemctl --user enable --now gk68-notify
 ```
 
+### GK64 lights (Semitek, 1ea7:0907)
+
+`gk68-notify lights [THEME_FILE]` keeps a theme on the keyboard while it runs,
+CyberPastel if no file is named. The lighting saved on the keyboard is not changed and
+comes back when it stops, on the base layer. To start it at login:
+
+```fish
+install -Dm 0755 target/debug/gk68-notify ~/.local/bin/gk68-notify
+install -Dm 0644 gk68-lights.service ~/.config/systemd/user/gk68-lights.service
+systemctl --user daemon-reload
+systemctl --user enable --now gk68-lights
+```
+
 Emoji rendering requires a monochrome emoji font. The screen writer finishes
 an in-progress upload before stopping.
 

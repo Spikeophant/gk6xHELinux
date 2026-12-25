@@ -306,13 +306,18 @@ pub fn claim_screen() -> Result<fs::File> {
     claim(&state_dir()?.join("if68.page"))
 }
 
+/// The same for programs that go on lighting a Semitek keyboard.
+pub fn claim_lights() -> Result<fs::File> {
+    claim(&state_dir()?.join("semitek.page"))
+}
+
 fn claim(path: &std::path::Path) -> Result<fs::File> {
     let file = OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(path)?;
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(fs::TryLockError::Error(e)) => Err(e),
         Err(fs::TryLockError::WouldBlock) => {
-            Err(io::Error::other("gk68-notify page or watch is running already. Stop that one first"))
+            Err(io::Error::other("gk68-notify is running already for this keyboard. Stop that one first"))
         }
     }
 }

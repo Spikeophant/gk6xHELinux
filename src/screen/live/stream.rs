@@ -218,7 +218,7 @@ unsafe extern "C" {
 
 /// Since the computer started. Unlike Instant, it also counts while asleep, when
 /// the screen may go on playing.
-fn uptime() -> Duration {
+pub(crate) fn uptime() -> Duration {
     let mut out = [0; 2];
     // 7 is CLOCK_BOOTTIME, and timespec is two longs on 64-bit Linux.
     let failed = unsafe { clock_gettime(7, &mut out) };
