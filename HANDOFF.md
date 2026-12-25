@@ -114,3 +114,7 @@ blocks every 2 minutes is clean, whether it steps aside for the window, the stil
 Ctrl+C, and running for hours, which has erases of up to 17 blocks in steps of 5. Then the
 service can run `page` instead of `watch`. Programs that wait for the IF68 hold a lock on
 if68.want, which makes the page step aside.
+
+Notifications on the page go away when dismissed (NotificationClosed with reason 2 or 3) or
+after 15 minutes. COSMIC sent no signal when a popup of 2 s went away by itself, seen with
+made-up messages on 2026-12-24. Dismissing in the tray itself waits for the owner.

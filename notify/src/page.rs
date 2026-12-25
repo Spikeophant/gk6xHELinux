@@ -1,6 +1,6 @@
 //! A page with the time, the load of the computer and the latest message.
 use crate::card::{Canvas, INK, MARGIN, Message, PURPLE, tidy};
-use crate::watch::wanted;
+use crate::watch::{Call, Event, wanted};
 use cosmic_text::FontSystem;
 use gk68::screen::{Moment, Next, Size};
 use gk68::theme::Rgb;
@@ -22,6 +22,10 @@ const BAR: i32 = 4;
 const BARS: usize = 44;
 const HIGH: i32 = 48;
 const EVERY: Duration = Duration::from_secs(2);
+/// After this, a message goes away even if it was not dismissed.
+const KEEP: Duration = Duration::from_secs(15 * 60);
+/// More are not of interest.
+const MOST: usize = 50;
 
 /// Percent of the time that all processors were busy, since the last reading.
 #[derive(Default)]
@@ -80,7 +84,7 @@ fn graph(canvas: &mut Canvas, fonts: &mut FontSystem, top: i32, name: &str, list
     }
 }
 
-fn draw(fonts: &mut FontSystem, at: Moment, load: &Load, message: Option<&(Moment, Message)>, size: Size) -> Vec<Rgb> {
+fn draw(fonts: &mut FontSystem, at: Moment, load: &Load, message: Option<(Moment, &Message)>, size: Size) -> Vec<Rgb> {
     let pixels = vec![INK; usize::from(size.width) * usize::from(size.height)];
     let mut canvas = Canvas { size, pixels };
     let time = |at: Moment| format!("{:02}:{:02}", at.hour, at.minute);
@@ -94,10 +98,10 @@ fn draw(fonts: &mut FontSystem, at: Moment, load: &Load, message: Option<&(Momen
     graph(&mut canvas, fonts, 212, "RAM", &load.memory, ORCHID);
     fill(&mut canvas, [MARGIN, 300, BAR * BARS as i32, 4], PURPLE);
     let Some((came, message)) = message else {
-        canvas.text(fonts, "No messages yet", 312, 18.0, false, MUTED);
+        canvas.text(fonts, "No messages", 312, 18.0, false, MUTED);
         return canvas.pixels;
     };
-    let line = format!("{}  {}", time(*came), tidy(&message.app).replace('\n', " "));
+    let line = format!("{}  {}", time(came), tidy(&message.app).replace('\n', " "));
     // One line only, or a long name would take the room of the message.
     let line: String = line.chars().take(18).collect();
     canvas.text(fonts, &line, 312, 16.0, true, LILAC);
@@ -114,14 +118,59 @@ pub fn sample(fonts: &mut FontSystem, message: &Message, size: Size) -> Result<V
         push(&mut load.memory, (38 + n / 4) as u8);
     }
     let at = Moment::now()?;
-    Ok(draw(fonts, at, &load, Some(&(at, message.clone())), size))
+    Ok(draw(fonts, at, &load, Some((at, message)), size))
+}
+
+/// A message that is still in the tray.
+struct Note {
+    call: Call,
+    number: Option<u32>,
+    came: Moment,
+    since: Instant,
+    message: Message,
+}
+
+/// From old to new. The newest is the one that shows.
+#[derive(Default)]
+struct Notes(Vec<Note>);
+
+impl Notes {
+    fn take(&mut self, event: Event, came: Moment, since: Instant) {
+        match event {
+            Event::New(call, message) => {
+                self.0.push(Note { call, number: None, came, since, message });
+                if self.0.len() > MOST {
+                    self.0.remove(0);
+                }
+            }
+            Event::Numbered(call, number) => {
+                // One that replaces another gets the same number.
+                self.0.retain(|note| note.number != Some(number) || note.call == call);
+                if let Some(note) = self.0.iter_mut().rfind(|note| note.call == call) {
+                    note.number = Some(number);
+                }
+            }
+            Event::Closed(number) => self.0.retain(|note| note.number != Some(number)),
+        }
+    }
+
+    /// Returns whether any went away.
+    fn expire(&mut self, now: Instant) -> bool {
+        let before = self.0.len();
+        self.0.retain(|note| now.saturating_duration_since(note.since) < KEEP);
+        self.0.len() != before
+    }
+
+    fn newest(&self) -> Option<(Moment, &Message)> {
+        self.0.last().map(|note| (note.came, &note.message))
+    }
 }
 
 pub struct Page<'a> {
     fonts: FontSystem,
-    messages: Receiver<Message>,
+    messages: Receiver<Event>,
     apps: &'a [&'a str],
-    latest: Option<(Moment, Message)>,
+    notes: Notes,
     busy: Busy,
     load: Load,
     sampled: Option<Instant>,
@@ -130,12 +179,12 @@ pub struct Page<'a> {
 }
 
 impl<'a> Page<'a> {
-    pub fn new(fonts: FontSystem, messages: Receiver<Message>, apps: &'a [&'a str]) -> Self {
+    pub fn new(fonts: FontSystem, messages: Receiver<Event>, apps: &'a [&'a str]) -> Self {
         Self {
             fonts,
             messages,
             apps,
-            latest: None,
+            notes: Notes::default(),
             busy: Busy::default(),
             load: Load::default(),
             sampled: None,
@@ -149,9 +198,9 @@ impl<'a> Page<'a> {
         self.over
     }
 
-    fn keep(&mut self, message: Message, at: Moment) {
-        if wanted(self.apps, &message.app) {
-            self.latest = Some((at, message));
+    fn keep(&mut self, event: Event, at: Moment) {
+        if !matches!(&event, Event::New(_, message) if !wanted(self.apps, &message.app)) {
+            self.notes.take(event, at, Instant::now());
         }
     }
 
@@ -193,6 +242,7 @@ impl<'a> Page<'a> {
                 }
             }
         }
+        new |= self.notes.expire(Instant::now());
         if self.sampled.is_none_or(|last| last.elapsed() >= EVERY) {
             self.sampled = Some(Instant::now());
             let read = |path| std::fs::read_to_string(path).map_err(Error::other).unwrap_or_default();
@@ -204,7 +254,7 @@ impl<'a> Page<'a> {
             return Next::Same;
         }
         self.minute = Some(at.minute);
-        Next::Show(draw(&mut self.fonts, at, &self.load, self.latest.as_ref(), size))
+        Next::Show(draw(&mut self.fonts, at, &self.load, self.notes.newest(), size))
     }
 }
 
@@ -215,6 +265,52 @@ mod tests {
     use std::sync::mpsc::channel;
 
     const SIZE: Size = Size { width: 200, height: 480 };
+
+    fn new(call: u64, app: &str, title: &str) -> Event {
+        Event::New((":1.5".into(), call), message(app, title))
+    }
+
+    fn title<'a>(notes: &'a Notes) -> Option<&'a str> {
+        notes.newest().map(|(_, message)| message.title.as_str())
+    }
+
+    #[test]
+    fn dismissing_brings_back_the_one_before() {
+        let (mut notes, start) = (Notes::default(), Instant::now());
+        let at = Moment::now().unwrap();
+        let take = |notes: &mut Notes, event| notes.take(event, at, start);
+        let number = |call, number| Event::Numbered((":1.5".into(), call), number);
+        for event in [new(1, "A", "One"), number(1, 7), new(2, "A", "Two"), number(2, 8)] {
+            take(&mut notes, event);
+        }
+        // Those that are not known, or were from an app that is not wanted.
+        for event in [number(9, 99), Event::Closed(99), Event::Closed(0)] {
+            take(&mut notes, event);
+        }
+        assert_eq!(title(&notes), Some("Two"));
+        take(&mut notes, Event::Closed(8));
+        assert_eq!(title(&notes), Some("One"));
+        // A replacement takes the place of the old one, so closing it leaves none.
+        for event in [new(3, "A", "One, again"), number(3, 7)] {
+            take(&mut notes, event);
+        }
+        assert_eq!((title(&notes), notes.0.len()), (Some("One, again"), 1));
+        take(&mut notes, Event::Closed(7));
+        assert_eq!(title(&notes), None);
+    }
+
+    #[test]
+    fn old_ones_go_away_and_there_are_never_too_many() {
+        let (mut notes, start) = (Notes::default(), Instant::now());
+        let at = Moment::now().unwrap();
+        notes.take(new(1, "A", "Old"), at, start);
+        notes.take(new(2, "A", "New"), at, start + Duration::from_secs(60));
+        assert!(!notes.expire(start + KEEP - Duration::from_secs(1)));
+        assert!(notes.expire(start + KEEP) && title(&notes) == Some("New"));
+        assert!(notes.expire(start + KEEP + Duration::from_secs(60)) && title(&notes).is_none());
+        (0..200).for_each(|n| notes.take(new(n, "A", "Many"), at, start));
+        assert_eq!(notes.0.len(), MOST);
+    }
 
     fn message(app: &str, title: &str) -> Message {
         Message { app: app.into(), title: title.into(), body: "Body".into() }
@@ -244,12 +340,17 @@ mod tests {
         assert_eq!(first.len(), 200 * 480);
         page.minute = Moment::now().ok().map(|at| at.minute);
         assert!(shows(page.next(SIZE)).is_none());
-        for m in [message("Signal", "One"), message("Bank", "Secret")] {
+        for m in [new(1, "Signal", "One"), new(2, "Bank", "Secret")] {
             send.send(m).unwrap();
         }
         let second = shows(page.next(SIZE)).unwrap();
-        assert_eq!(page.latest.as_ref().unwrap().1.title, "One");
+        assert_eq!(title(&page.notes), Some("One"));
         assert!(first[310 * 200..] != second[310 * 200..]);
+        // Dismissed in the tray: the page is as it was before.
+        send.send(Event::Numbered((":1.5".into(), 1), 7)).unwrap();
+        send.send(Event::Closed(7)).unwrap();
+        let third = shows(page.next(SIZE)).unwrap();
+        assert!(first[310 * 200..] == third[310 * 200..]);
         drop(send);
         assert!(!page.over() && matches!(page.next(SIZE), Next::Stop) && page.over());
     }
@@ -258,9 +359,9 @@ mod tests {
     fn messages_are_kept_while_waiting_and_the_end_is_noticed() {
         let (send, messages) = channel();
         let mut page = Page::new(fonts(), messages, &[]);
-        send.send(message("Any", "Waited")).unwrap();
+        send.send(new(1, "Any", "Waited")).unwrap();
         page.wait(Duration::from_millis(5));
-        assert!(!page.over() && page.latest.as_ref().unwrap().1.title == "Waited");
+        assert!(!page.over() && title(&page.notes) == Some("Waited"));
         drop(send);
         page.wait(Duration::from_secs(60));
         assert!(page.over());
@@ -271,7 +372,7 @@ mod tests {
         let mut fonts = fonts();
         let at = Moment::now().unwrap();
         let mut both = [message("A", "B"), message(&"app\n".repeat(99), &"word ".repeat(200))]
-            .map(|m| draw(&mut fonts, at, &Load::default(), Some(&(at, m)), SIZE));
+            .map(|m| draw(&mut fonts, at, &Load::default(), Some((at, &m)), SIZE));
         assert!(both[0][..310 * 200] == both[1][..310 * 200]);
         let last = both[1].split_off(468 * 200);
         assert!(last.iter().all(|&pixel| pixel == INK), "outside the margin");

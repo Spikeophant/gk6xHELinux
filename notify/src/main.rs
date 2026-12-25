@@ -6,6 +6,7 @@ mod watch;
 use card::{Message, draw, fonts};
 use gk68::screen::{Ended, Size, show_picture, stream};
 use page::Page;
+use watch::Event;
 use std::ffi::c_int;
 use std::io::{self, Error, Write};
 
@@ -47,7 +48,7 @@ fn main() -> io::Result<()> {
         }
         ["watch", ref apps @ ..] => {
             let mut fonts = fonts();
-            let (mut busctl, messages) = watch::listen()?;
+            let (mut busctl, messages) = watch::listen(Event::message)?;
             finish_what_is_started();
             let who = if apps.is_empty() { "any app".into() } else { apps.join(", ") };
             println!("Waiting for {who}. Ctrl+C ends this.");
@@ -63,7 +64,7 @@ fn main() -> io::Result<()> {
         ["page", ref apps @ ..] => {
             // Drawing before the screen is opened, since finding fonts takes a moment.
             let fonts = fonts();
-            let (mut busctl, messages) = watch::listen()?;
+            let (mut busctl, messages) = watch::listen(Some)?;
             finish_what_is_started();
             println!("Showing a page on the GIF page of the screen, Fn+P. Ctrl+C ends this.");
             let mut page = Page::new(fonts, messages, apps);
@@ -92,7 +93,7 @@ fn main() -> io::Result<()> {
         }
         ["names"] => {
             println!("Names of apps that notify, for watch. Ctrl+C ends this.");
-            let (_busctl, messages) = watch::listen()?;
+            let (_busctl, messages) = watch::listen(Event::message)?;
             messages.iter().for_each(|message| println!("{}", message.app));
             Ok(())
         }

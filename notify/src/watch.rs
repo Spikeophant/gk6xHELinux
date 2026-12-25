@@ -6,13 +6,58 @@ use std::io::{BufRead, BufReader, Error, Result, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 
-const MATCH: &str =
-    "--match=type=\'method_call\',interface=\'org.freedesktop.Notifications\',member=\'Notify\'";
+const MATCHES: [&str; 3] = [
+    "--match=type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
+    // The answer to it has the number of the notification.
+    "--match=type='method_return',sender='org.freedesktop.Notifications'",
+    "--match=type='signal',interface='org.freedesktop.Notifications',member='NotificationClosed'",
+];
 
-/// A Notify call as busctl prints it: app, replaced id, icon, title, body, and more.
-pub fn parse(line: &str) -> Option<Message> {
-    let call: Value = serde_json::from_str(line).ok()?;
-    if call["member"] != "Notify" || call["interface"] != "org.freedesktop.Notifications" {
+/// Who called, and the number of the call.
+pub type Call = (String, u64);
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    New(Call, Message),
+    /// The number that the notification of a call got. It may be one that this replaces.
+    Numbered(Call, u32),
+    /// Dismissed, or taken back by its app. Not when only its popup went away.
+    Closed(u32),
+}
+
+impl Event {
+    pub fn message(self) -> Option<Message> {
+        match self {
+            Self::New(_, message) => Some(message),
+            _ => None,
+        }
+    }
+}
+
+/// Reads a line of busctl.
+pub fn parse(line: &str) -> Option<Event> {
+    let event: Value = serde_json::from_str(line).ok()?;
+    let who = |key: &str| event[key].as_str().map(String::from);
+    let data = &event["payload"]["data"];
+    let number = |i: usize| data[i].as_u64().and_then(|n| u32::try_from(n).ok());
+    if event["type"] == "method_return" {
+        // Other answers are not a single number.
+        let one = event["payload"]["type"] == "u";
+        return one.then_some(Event::Numbered((who("destination")?, event["reply_cookie"].as_u64()?), number(0)?));
+    }
+    if event["interface"] != "org.freedesktop.Notifications" {
+        return None;
+    }
+    if event["type"] == "signal" && event["member"] == "NotificationClosed" {
+        // 1 is that it expired, 2 that the user dismissed it, 3 that the app closed it.
+        return matches!(number(1)?, 2 | 3).then_some(Event::Closed(number(0)?));
+    }
+    Some(Event::New((who("sender")?, event["cookie"].as_u64()?), notify(&event)?))
+}
+
+/// A Notify call: app, replaced id, icon, title, body, and more.
+fn notify(call: &Value) -> Option<Message> {
+    if call["member"] != "Notify" {
         return None;
     }
     let text = |i: usize| call["payload"]["data"][i].as_str();
@@ -55,10 +100,12 @@ pub fn wanted(apps: &[&str], app: &str) -> bool {
     apps.is_empty() || apps.iter().any(|name| name.eq_ignore_ascii_case(app))
 }
 
-/// Starts listening. The channel ends when busctl does.
-pub fn listen() -> Result<(Child, Receiver<Message>)> {
+/// Starts listening for what `pick` returns. The channel ends when busctl does.
+pub fn listen<T: Send + 'static>(pick: fn(Event) -> Option<T>) -> Result<(Child, Receiver<T>)> {
     let mut child = Command::new("busctl")
-        .args(["--user", "--json=short", MATCH, "monitor"])
+        .args(["--user", "--json=short"])
+        .args(MATCHES)
+        .arg("monitor")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
@@ -66,7 +113,7 @@ pub fn listen() -> Result<(Child, Receiver<Message>)> {
     let lines = BufReader::new(child.stdout.take().expect("piped above")).lines();
     let (send, messages) = channel();
     std::thread::spawn(move || {
-        for message in lines.map_while(Result::ok).filter_map(|line| parse(&line)) {
+        for message in lines.map_while(Result::ok).filter_map(|line| parse(&line)).filter_map(pick) {
             if send.send(message).is_err() {
                 break;
             }
@@ -125,12 +172,28 @@ mod tests {
             title: "Test & <title>".into(),
             body: "Body with bold & more".into(),
         };
-        assert_eq!(parse(line), Some(expected));
+        assert_eq!(parse(line), Some(Event::New((":1.284".into(), 9), expected)));
         for bad in ["", "{}", "Monitoring bus message stream.", &line.replace("Notify\"", "Other\""), &line.replace("[\"gk68-probe\",", "["),
             &line.replace("Test & <title>", " ").replace("Body with <b>bold</b> &amp; more", ""),
         ] {
             assert_eq!(parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn numbers_and_closing_are_read() {
+        // Shaped as COSMIC sent them on 2026-12-24 for made-up messages.
+        let reply = r#"{"type":"method_return","cookie":175,"reply_cookie":9,"sender":":1.31","destination":":1.320","payload":{"type":"u","data":[19]}}"#;
+        assert_eq!(parse(reply), Some(Event::Numbered((":1.320".into(), 9), 19)));
+        assert_eq!(parse(&reply.replace("\"u\"", "\"as\"").replace("[19]", "[[\"body\"]]")), None);
+        let closed = |reason| {
+            parse(&format!(
+                r#"{{"type":"signal","interface":"org.freedesktop.Notifications","member":"NotificationClosed","payload":{{"type":"uu","data":[20,{reason}]}}}}"#
+            ))
+        };
+        assert_eq!([closed(2), closed(3)], [Some(Event::Closed(20)), Some(Event::Closed(20))]);
+        // A popup that went away by itself is still in the tray.
+        assert_eq!([closed(1), closed(4)], [None, None]);
     }
 
     #[test]
