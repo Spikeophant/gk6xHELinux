@@ -118,3 +118,10 @@ if68.want, which makes the page step aside.
 Notifications on the page go away when dismissed (NotificationClosed with reason 2 or 3) or
 after 15 minutes. COSMIC sent no signal when a popup of 2 s went away by itself, seen with
 made-up messages on 2026-12-24. Dismissing in the tray itself waits for the owner.
+
+The owner saw the page and white in turns for minutes, 2026-12-24. Two pages were running, one
+from before, and each made the other step aside. Now `page` and `watch` refuse to start while
+one of them runs (if68.page). A single page ran for more than 30 minutes without trouble.
+Every start flashed, since the erase in 4 steps has nothing safe to show. A start now keeps
+the still copy of the last time on the screen (it knows it by the list) and erases below it.
+Only the first start, or one after other GIFs or many restarts, still flashes. Not seen live.

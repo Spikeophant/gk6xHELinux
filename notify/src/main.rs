@@ -47,6 +47,7 @@ fn main() -> io::Result<()> {
             show_picture(|size| draw(&mut fonts, &message, size), &mut io::stdout())
         }
         ["watch", ref apps @ ..] => {
+            let _only = gk68::claim_screen()?;
             let mut fonts = fonts();
             let (mut busctl, messages) = watch::listen(Event::message)?;
             finish_what_is_started();
@@ -62,6 +63,7 @@ fn main() -> io::Result<()> {
             }
         }
         ["page", ref apps @ ..] => {
+            let _only = gk68::claim_screen()?;
             // Drawing before the screen is opened, since finding fonts takes a moment.
             let fonts = fonts();
             let (mut busctl, messages) = watch::listen(Some)?;

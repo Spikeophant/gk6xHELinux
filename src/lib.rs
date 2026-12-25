@@ -299,6 +299,23 @@ fn take_turn(path: &std::path::Path, wait: Duration) -> Result<fs::File> {
     }
 }
 
+/// For programs that go on showing things on the IF68's screen. Two of them would
+/// take it from each other again and again. Keep the file for as long as it runs.
+pub fn claim_screen() -> Result<fs::File> {
+    claim(&state_dir()?.join("if68.page"))
+}
+
+fn claim(path: &std::path::Path) -> Result<fs::File> {
+    let file = OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(fs::TryLockError::Error(e)) => Err(e),
+        Err(fs::TryLockError::WouldBlock) => {
+            Err(io::Error::other("gk68-notify page or watch is running already. Stop that one first"))
+        }
+    }
+}
+
 /// Everyone who waits for a turn holds a lock on this file.
 fn open_sign(path: &std::path::Path) -> Result<fs::File> {
     let path = path.with_extension("want");
@@ -334,6 +351,16 @@ pub fn load(path: &str) -> Result<snapshot::Snapshot> {
 mod tests {
     use crate::snapshot::capture;
     use super::*;
+
+    #[test]
+    fn only_one_shows_things() {
+        let path = std::env::temp_dir().join(format!("gk68-page-{}", std::process::id()));
+        let first = claim(&path).unwrap();
+        assert!(claim(&path).unwrap_err().to_string().contains("running already"));
+        drop(first);
+        assert!(claim(&path).is_ok());
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn programs_take_turns() {

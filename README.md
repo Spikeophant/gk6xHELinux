@@ -175,7 +175,8 @@ and the latest notification. Add app names after `watch` or `page` to filter
 notifications. By default both forward all apps. Message text is not logged.
 On the page, a notification goes away once it is dismissed or closed by its app,
 or after 15 minutes. The one before it then shows again, if still open.
-The live page steps aside when another project program needs the IF68.
+The live page steps aside when another project program needs the IF68. Only one
+`page` or `watch` can run at a time.
 
 For notifications at login, install the user service. The checked-in service
 runs `watch`. To use the live page, change its `ExecStart` to

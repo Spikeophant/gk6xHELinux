@@ -106,6 +106,16 @@ fn still(size: Size, picture: &[Rgb]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The still copy that this left on the screen the last time, if the list is
+/// exactly as it was left, and there is room for others below it.
+fn kept(list: &Page, gifs: u8, plan: Plan) -> Option<Spot> {
+    let bytes = usize::from(list[13]) | usize::from(list[14]) << 8 | usize::from(list[15]) << 16;
+    let spot = Spot { block: list[11], bytes };
+    let [ours, ..] = Frame::table(gifs, plan.total, spot);
+    let fits = (plan.main + 1..plan.total).contains(&spot.block) && (1..=BLOCK).contains(&bytes);
+    (fits && list[8..] == ours.bytes()[8..]).then_some(spot)
+}
+
 fn run(
     panel: &mut impl Panel,
     size: Size,
@@ -119,16 +129,33 @@ fn run(
     let Next::Show(mut picture) = next(size) else {
         return Ok(Ended::Stopped);
     };
-    let gifs = gifs(&send(panel, "Read list", &Frame::read_table())?)?;
+    let list = send(panel, "Read list", &Frame::read_table())?;
+    let gifs = gifs(&list)?;
+    let mut kept = kept(&list, gifs, plan);
     let all = (gifs, plan.total);
     let main = Spot { block: 0, bytes: usize::from(plan.main) * BLOCK };
     loop {
-        // This shows garbage for some seconds, since nothing else is there yet.
         let (mut tape, start) = Tape::new(size, &picture)?;
-        tape.began = load(panel, all, main, &[(0, &start)], now, clock, pause)?;
         // The blocks for still copies that are empty.
-        let mut free = plan.main..plan.total;
-        while let Some(block) = free.next() {
+        let mut free;
+        if let Some(shown) = kept.take() {
+            // The copy of the last time stays on the screen until this is ready.
+            for blocks in steps(shown.block) {
+                clear(panel, (gifs, blocks), shown, pause)?;
+            }
+            if wanted() {
+                return Ok(Ended::Wanted);
+            }
+            write(panel, 0, &start)?;
+            tape.began = clock();
+            switch(panel, all, main)?;
+            free = plan.main..shown.block;
+        } else {
+            // This flashes for some seconds, since nothing else is there to show.
+            tape.began = load(panel, all, main, &[(0, &start)], now, clock, pause)?;
+            free = plan.main..plan.total;
+        }
+        while !free.is_empty() {
             let ended = loop {
                 if wanted() {
                     break Some(Ended::Wanted);
@@ -149,6 +176,9 @@ fn run(
                     Next::Stop => break Some(Ended::Stopped),
                 }
             };
+            // At the end from the top, so that the next start can use those below.
+            let block = if ended.is_some() { free.next_back() } else { free.next() };
+            let block = block.expect("checked above");
             tape.hold(panel, clock, LONG_LEAD)?;
             let copy = still(size, &picture)?;
             write(panel, usize::from(block) * BLOCK, &copy)?;
@@ -294,7 +324,11 @@ mod tests {
                 0x11 => self.session = false,
                 0x14 => {
                     let mut reply = page;
-                    reply[8..11].copy_from_slice(&[0, 3, 9]);
+                    if self.list[1] == 0 {
+                        reply[8..11].copy_from_slice(&[0, 3, 9]);
+                    } else {
+                        reply[8..].copy_from_slice(&self.list[8..]);
+                    }
                     return Ok(reply);
                 }
                 0x15 if at == 0 => self.list = page,
@@ -387,8 +421,37 @@ mod tests {
     fn it_steps_aside_with_a_still() {
         let (result, player, last) = drive(player(), 99, 2);
         assert_eq!(result.unwrap(), Ended::Wanted);
-        assert_eq!(player.shows, [0, 3]);
+        assert_eq!(player.shows, [0, 4]);
         assert!(player.tiles == tiles(&last));
+    }
+
+    #[test]
+    fn a_later_start_keeps_the_last_copy_until_it_is_ready() {
+        // The player fails if what is showing is erased, or if it reads too far.
+        let (result, player, _) = drive(player(), 2, usize::MAX);
+        assert_eq!((result.unwrap(), player.loads), (Ended::Stopped, 1));
+        assert_eq!(player.shows, [0, 4]);
+        let (result, player, last) = drive(player, 2, usize::MAX);
+        assert_eq!((result.unwrap(), player.loads), (Ended::Stopped, 1), "{:?}", player.shows);
+        assert_eq!(player.shows, [0, 4, 0, 3]);
+        assert!(player.tiles == tiles(&last));
+    }
+
+    #[test]
+    fn only_our_own_copy_is_kept() {
+        let list = |block, bytes| *Frame::table(3, PLAN.total, Spot { block, bytes })[0].bytes();
+        let ours = list(17, 49510);
+        assert_eq!(kept(&ours, 3, PLAN).unwrap().block, 17);
+        // The page itself, no room below, outside, empty, too long.
+        for (block, bytes) in [(0, 393216), (6, 49510), (18, 49510), (17, 0), (17, 65537)] {
+            assert!(kept(&list(block, bytes), 3, PLAN).is_none(), "{block} {bytes}");
+        }
+        // Another number of blocks, or GIFs that differ, are not from here.
+        for at in [10, 16, 17, 40] {
+            let mut other = ours;
+            other[at] += 1;
+            assert!(kept(&other, 3, PLAN).is_none(), "{at}");
+        }
     }
 
     #[test]
