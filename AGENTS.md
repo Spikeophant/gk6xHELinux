@@ -62,7 +62,10 @@ with evidence, distinguishing vendor code from actual wired observations.
 - Semitek GK6X (1ea7:0907, src/semitek.rs), starting with the owner's old GK64. It
   is identified, and semitek-light-test (0b 01, 0b 05, 0c, 17, 1a) lights one key on the
   driver layer, accepted live on 2026-12-25. gk68-notify lights keeps a
-  theme there with the same writes. Key press packets (15, 18) are never shown. The owner approved on 2026-12-25 writing the saved
+  theme there with the same writes. semitek-save
+  (21, 27, 0b 04) replaces the lighting of layer 3 only. semitek-counts reads 04 01.
+  Never send 04 02 or 04 04, they clear counters. Key press packets (15, 18) are never
+  shown. The owner approved on 2026-12-25 writing the saved
   layers of the GK64 without a backup, since no way to read them is known. The
   other rules still apply: the owner runs live writes, typed frames only, exact model
   and firmware, Enter and Fn locked. Try the driver layer first. Never send 03, it

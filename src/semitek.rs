@@ -1,9 +1,11 @@
 //! Semitek GK6X keyboards, such as the older GK64 and GK68. Identifies
 //! them, and src/semitek/light.rs lights them. All models share one USB identity, so the model is asked for.
 //! Sources: wgwoods' notes and pixeltris/GK6X, see PROTOCOL.md.
+pub mod counts;
 pub mod keys;
 pub mod light;
 pub mod map;
+pub mod saved;
 use crate::{Page, Result, Usb, find, hex, state_dir, take_turn};
 use std::ffi::{CString, c_int, c_void};
 use std::io::Error;
@@ -27,6 +29,8 @@ const SEMITEK: Usb = Usb {
 pub enum Read {
     Firmware,
     Model,
+    /// How often keys were pressed. See counts.rs.
+    Counts { part: u8 },
 }
 
 /// CRC-16/CCITT-FALSE.
@@ -48,11 +52,17 @@ fn packet_crc(page: &Page) -> [u8; 2] {
 impl Read {
     fn request(self) -> Page {
         let mut page = [0; 64];
-        page[0] = 1;
-        page[1] = match self {
-            Read::Firmware => 1,
-            Read::Model => 8,
+        let head = match self {
+            Read::Firmware => [1, 1],
+            Read::Model => [1, 8],
+            Read::Counts { .. } => [4, 1],
         };
+        page[..2].copy_from_slice(&head);
+        if let Read::Counts { part } = self {
+            let (offset, size) = counts::span(part);
+            page[2..4].copy_from_slice(&offset.to_le_bytes());
+            page[5] = size;
+        }
         let sum = packet_crc(&page);
         page[6..8].copy_from_slice(&sum);
         page

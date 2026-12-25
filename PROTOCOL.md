@@ -669,6 +669,25 @@ least every 200 ms, and 0b 01 to go back.
   turned off before 0b 01, and the owner says that is good.
   The color was cyan, so R G B is right, and keys typed as usual on the driver layer.
 
+### Reading back and saved lighting
+
+All handlers in [wgwoods' disassembly](https://github.com/wgwoods/gk64-python) of an
+older GK64 firmware (BBD8) were looked at on 2026-12-25. None returns stored keys, macros
+or lighting, so a layer cannot be read there. In it 1f erases, and 04 copies RAM:
+
+- 04 01 with LE16 offset at 2 and size at 5: 512 bytes, LE32 presses of 128 keys. Live
+  here on 2026-12-25: 64 keys have counts. 04 02 clears them. Never send.
+- 04 03: 128 bytes, up to 200 per key, probably faults. Not tried. 04 04 clears them.
+
+Lighting of layer 3, live on 2026-12-25: 21 04 06 erases it (answer 21 00), then 27 04
+with LE24 offset at 2 and size at 5, answered by 27 01. That firmware compares each
+block with what it stored first. Then 0b 04 changes to it. Data: 32 slots of LE32 frames
+offset, frames, rules offset, rules. A frame is 00, hold 01, LE16 528, and R G B ff for 132
+lights. All slots point at one frame. Whether it looks right is not confirmed yet.
+
+Vendor shortcuts for this model, not tried: Fn+Q driver layer, Fn+W, E, R layers 1
+to 3, Fn+[ and ] effects, Fn+Esc+Q clears all settings.
+
 Other people's findings, not confirmed here:
 - [GK64-RGB](https://github.com/BrianLima/GK64-RGB) (GPL, facts only, do not copy), GK64
   model 655491084: the keyboard drops commands that overlap and can ignore the driver

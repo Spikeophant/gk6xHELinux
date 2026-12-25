@@ -1,5 +1,6 @@
 //! Live lighting on the driver layer, which GK6X says works only while a
 //! program is connected. Sends nothing that is known to change a saved layer.
+use super::saved::Block;
 use super::{Link, identify, packet_crc};
 use crate::{Page, Result, hex};
 use std::io::{Error, Write as Out};
@@ -25,6 +26,8 @@ const FULL: u8 = 100;
 pub(super) const CYAN: [u8; 3] = [0x64, 0xe1, 0xd2];
 /// Escape, seen on 2026-12-25.
 const ESCAPE: usize = 0;
+/// The base layer is 1.
+const LAYER3: u8 = 4;
 const FRAMES: u32 = 30;
 const TRIES: u32 = 8;
 
@@ -40,6 +43,11 @@ pub enum Write {
     Light { part: u8, colors: [[u8; 3]; PART] },
     /// Ends the picture.
     Show,
+    /// Changes to layer 3.
+    Layer3,
+    /// Erases the lighting of layer 3, not its keys.
+    EraseLighting,
+    StoreLighting(Block),
 }
 
 impl Write {
@@ -52,11 +60,23 @@ impl Write {
             Write::Live => [0x17, 1],
             Write::Light { .. } => [0x1a, 1],
             Write::Show => [0x1a, 2],
+            Write::Layer3 => [0x0b, LAYER3],
+            Write::EraseLighting => [0x21, LAYER3],
+            Write::StoreLighting(_) => [0x27, LAYER3],
         };
         page[..2].copy_from_slice(&head);
         if self == Write::Live {
             page[5] = LIVE.len() as u8;
             page[8..][..LIVE.len()].copy_from_slice(&LIVE);
+        }
+        if self == Write::EraseLighting {
+            // The kind of data. 1 is keys and 4 is macros.
+            page[2] = 6;
+        }
+        if let Write::StoreLighting(block) = self {
+            page[2..4].copy_from_slice(&block.offset.to_le_bytes());
+            page[5] = block.size;
+            page[8..].copy_from_slice(&block.data);
         }
         if let Write::Light { part, colors } = self {
             let start = usize::from(part) * PART;
@@ -80,7 +100,8 @@ impl Write {
     /// ready for it, and is tried again, so that waits less.
     pub(super) fn patience(self) -> Duration {
         Duration::from_millis(match self {
-            Write::Base | Write::Driver | Write::Ping => 1000,
+            Write::EraseLighting => 5000,
+            Write::Base | Write::Driver | Write::Layer3 | Write::Ping | Write::StoreLighting(_) => 1000,
             Write::Live | Write::Light { .. } | Write::Show => 250,
         })
     }
@@ -313,7 +334,7 @@ pub fn stream(next: impl FnMut() -> Next) -> Result<Ended> {
     stream_to(&mut dev, std::thread::sleep, uptime, super::is_wanted, next)
 }
 
-fn known(dev: &mut impl Port) -> Result<()> {
+pub(super) fn known(dev: &mut impl Port) -> Result<()> {
     let id = identify(dev)?;
     if !KNOWN.contains(&(id.model, id.firmware)) {
         return Err(Error::other(format!(
@@ -324,7 +345,7 @@ fn known(dev: &mut impl Port) -> Result<()> {
 }
 
 /// Also after an error, since the switch may have worked anyway.
-fn finish(dev: &mut impl Port, pause: &impl Fn(Duration), shown: Result<()>, out: &mut impl Out) -> Result<()> {
+pub(super) fn finish(dev: &mut impl Port, pause: &impl Fn(Duration), shown: Result<()>, out: &mut impl Out) -> Result<()> {
     if let Err(error) = back(dev, pause) {
         let first = shown.err().map(|e| format!(" First error: {e}")).unwrap_or_default();
         return Err(Error::other(format!(
@@ -363,6 +384,7 @@ mod tests {
             let mut page = what.request();
             page[2] = 1;
             let mut data = match what {
+                Read::Counts { .. } => unreachable!(),
                 Read::Firmware => [0x10, 0x64, 0x20, 0x90, 5, 1, 0, 0],
                 Read::Model => [self.model, 0, 0x26, 0x27, 0xff, 0xff, 0, 0],
             };
@@ -383,8 +405,11 @@ mod tests {
                 return Err(Error::other("broken"));
             }
             let mut page = what.request()?;
-            if page[0] == 0x1a {
-                page[2] = u8::from(!self.refuse);
+            match page[0] {
+                0x1a => page[2] = u8::from(!self.refuse),
+                0x21 => page[1] = 0,
+                0x27 => page[1] = u8::from(!self.refuse),
+                _ => (),
             }
             Ok(sealed(page))
         }
@@ -511,6 +536,29 @@ mod tests {
         // Pulled out: every write fails from then on.
         let mut board = Board { model: 9, fail: (26..999).collect(), ..Default::default() };
         assert!(streamed(&mut board, None, 99, 50).is_err());
+    }
+
+    #[test]
+    fn saving_touches_only_the_lighting_of_layer_3() {
+        let save = |board: &mut Board| super::super::saved::save(board, &[CYAN; LIGHTS], |_| (), &mut vec![]);
+        let mut board = Board { model: 9, ..Default::default() };
+        save(&mut board).unwrap();
+        assert_eq!(board.sent.len(), 1 + 1 + 19 + 2);
+        assert_eq!(board.sent[board.sent.len() - 2..], [Write::Layer3, Write::Base]);
+        for what in &board.sent {
+            let page = what.request().unwrap();
+            assert!(match page[0] {
+                0x21 => page[1..6] == [4, 6, 0, 0, 0],
+                0x27 => page[1] == 4,
+                other => [0x0b, 0x0c].contains(&other),
+            });
+        }
+        // Stops at the first refused block, and always ends on the base layer.
+        let mut board = Board { model: 9, refuse: true, ..Default::default() };
+        assert!(save(&mut board).unwrap_err().to_string().contains("Block 1 of 19"));
+        assert_eq!((board.sent.len(), board.sent.last()), (4, Some(&Write::Base)));
+        let mut board = Board { model: 10, ..Default::default() };
+        assert!(save(&mut board).is_err() && board.sent.is_empty());
     }
 
     #[test]
