@@ -1,5 +1,6 @@
 //! Keeps a theme on the lights of a Semitek keyboard, such as the GK64, and shows
 //! on it that a message came. What a message says is not used.
+use crate::music::Music;
 use crate::page::Notes;
 use crate::watch::Event;
 use gk68::rgb::for_leds;
@@ -19,16 +20,28 @@ pub fn theme(file: Option<&str>) -> Result<Theme> {
     Theme::parse(&serde_json::from_str(&text)?)
 }
 
-/// `[THEME_FILE] [--keys LAYER_FILE]`
-pub fn arguments<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<&'a str>)> {
-    let file = |name: &&str| !name.starts_with('-');
-    match args {
-        [] => Some((None, None)),
-        [theme] if file(theme) => Some((Some(theme), None)),
-        ["--keys", keys] => Some((None, Some(keys))),
-        [theme, "--keys", keys] if file(theme) => Some((Some(theme), Some(keys))),
-        _ => None,
+/// What follows `lights`.
+#[derive(Debug, Default, PartialEq)]
+pub struct Options<'a> {
+    pub theme: Option<&'a str>,
+    pub keys: Option<&'a str>,
+    pub music: bool,
+}
+
+pub const USAGE: &str = "lights [THEME_FILE] [--keys LAYER_FILE] [--music]";
+
+pub fn options<'a>(args: &[&'a str]) -> Option<Options<'a>> {
+    let mut out = Options::default();
+    let mut args = args.iter();
+    while let Some(&arg) = args.next() {
+        match arg {
+            "--keys" if out.keys.is_none() => out.keys = Some(args.next()?),
+            "--music" if !out.music => out.music = true,
+            file if out.theme.is_none() && !file.starts_with('-') => out.theme = Some(file),
+            _ => return None,
+        }
     }
+    Some(out)
 }
 
 /// The keys of a layer file, to use while the lights are on.
@@ -56,6 +69,7 @@ pub struct Lights {
     theme: Picture,
     messages: Receiver<Event>,
     notes: Notes,
+    music: Option<Music>,
     /// When the newest message came.
     ripple: Option<Instant>,
     /// What the keyboard shows, if it was told already.
@@ -83,8 +97,9 @@ fn ripple(picture: &mut Picture, age: Duration) {
 }
 
 impl Lights {
-    pub fn new(theme: &Theme, messages: Receiver<Event>) -> Self {
-        Self { theme: themed(theme), messages, notes: Notes::default(), ripple: None, shown: None, over: false }
+    pub fn new(theme: &Theme, messages: Receiver<Event>, music: Option<Music>) -> Self {
+        let notes = Notes::default();
+        Self { theme: themed(theme), messages, notes, music, ripple: None, shown: None, over: false }
     }
 
     /// Whether the listener has ended.
@@ -127,6 +142,9 @@ impl Lights {
             return Next::Stop;
         }
         let mut picture = self.theme;
+        if let Some(music) = &mut self.music {
+            music.play(&mut picture, now);
+        }
         if !self.notes.is_empty() {
             picture[ESCAPE] = for_leds(GREEN);
         }
@@ -204,7 +222,7 @@ mod tests {
         let theme = theme(None).unwrap();
         let plain = themed(&theme);
         let (send, messages) = channel();
-        let mut lights = Lights::new(&theme, messages);
+        let mut lights = Lights::new(&theme, messages, None);
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
         assert!(shown(lights.next(start)) == plain);
@@ -260,13 +278,13 @@ mod tests {
     }
 
     #[test]
-    fn arguments_of_lights() {
-        assert_eq!(arguments(&[]), Some((None, None)));
-        assert_eq!(arguments(&["a"]), Some((Some("a"), None)));
-        assert_eq!(arguments(&["--keys", "b"]), Some((None, Some("b"))));
-        assert_eq!(arguments(&["a", "--keys", "b"]), Some((Some("a"), Some("b"))));
-        for bad in [&["--keys"][..], &["a", "b"], &["--key", "b"], &["a", "--keys"], &["--keys", "b", "a"]] {
-            assert_eq!(arguments(bad), None, "{bad:?}");
+    fn options_of_lights() {
+        let all = Options { theme: Some("a"), keys: Some("b"), music: true };
+        assert_eq!(options(&[]), Some(Options::default()));
+        assert_eq!(options(&["a", "--keys", "b", "--music"]), Some(all));
+        assert_eq!(options(&["--music"]), Some(Options { music: true, ..Default::default() }));
+        for bad in [&["--keys"][..], &["a", "b"], &["--key", "b"], &["a", "--keys"], &["--music", "--music"]] {
+            assert_eq!(options(bad), None, "{bad:?}");
         }
     }
 

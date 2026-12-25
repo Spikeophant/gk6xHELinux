@@ -716,7 +716,7 @@ at 2, size at 5, good if byte 2 of the answer is 1. RAM only, and that firmware 
 tables anew at each change of layer. Macro keys only tell the computer there: 18 01, id,
 and 1 down or 0 up. It plays them with 15 02: modifiers at 8 and up to 4 usages at 9,
 until the next 15 02. In that firmware these are kept apart from the keys that are really
-down. Not run live yet. 15 04 and 18 04 tell which keys are pressed and are never used.
+down. Confirmed by the owner on 2026-12-25. 15 04 and 18 04 tell which keys are pressed and are never used.
 
 Vendor shortcuts for this model, only Fn+R tried: Fn+Q driver layer, Fn+W, E, R layers 1
 to 3, Fn+[ and ] effects, Fn+Esc+Q clears all settings.

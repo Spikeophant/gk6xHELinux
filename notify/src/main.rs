@@ -1,6 +1,7 @@
 //! Shows messages on the screen of the Yunzii IF68, and lights the GK64.
 mod card;
 mod lights;
+mod music;
 mod page;
 mod watch;
 
@@ -102,22 +103,26 @@ fn main() -> io::Result<()> {
             }
         }
         ["lights", ref rest @ ..] => {
-            let (theme, layer) = lights::arguments(rest)
-                .ok_or_else(|| Error::other("Usage: gk68-notify lights [THEME_FILE] [--keys LAYER_FILE]"))?;
+            let options = lights::options(rest)
+                .ok_or_else(|| Error::other(format!("Usage: gk68-notify {}", lights::USAGE)))?;
             let _only = gk68::claim_lights()?;
-            let theme = lights::theme(theme)?;
-            let keys = lights::keys(layer)?;
+            let theme = lights::theme(options.theme)?;
+            let keys = lights::keys(options.keys)?;
             // SIGHUP, SIGINT and SIGTERM. The handler only stores to an atomic.
             for number in [1, 2, 15] {
                 unsafe { signal(number, stop as extern "C" fn(c_int) as usize) };
             }
             let (mut busctl, messages) = watch::listen(Some)?;
             println!("Lighting the keyboard with {}. Ctrl+C ends this.", theme.name());
-            if let Some(file) = layer {
+            if let Some(file) = options.keys {
                 println!("Using the keys, Fn combos and macros of {file} meanwhile.");
             }
+            let music = options.music.then(music::Music::listen).transpose()?;
+            if music.is_some() {
+                println!("Showing what the computer plays. The microphone is not used.");
+            }
             let over = || STOP.load(Ordering::Relaxed);
-            let mut lights = lights::Lights::new(&theme, messages);
+            let mut lights = lights::Lights::new(&theme, messages, music);
             let connect = || {
                 lights.again();
                 gk68::semitek::light::stream(&keys, || {
@@ -146,7 +151,7 @@ fn main() -> io::Result<()> {
             save(file, size, &page::sample(&mut fonts(), &message(app, title, body), size)?)
         }
         _ => Err(Error::other(
-            "Usage: gk68-notify page [APP...] | watch [APP...] | lights [THEME_FILE] [--keys LAYER_FILE] | names | send APP TITLE BODY | preview NEW_FILE.ppm APP TITLE BODY | preview-page NEW_FILE.ppm APP TITLE BODY",
+            "Usage: gk68-notify page [APP...] | watch [APP...] | lights [THEME_FILE] [--keys LAYER_FILE] [--music] | names | send APP TITLE BODY | preview NEW_FILE.ppm APP TITLE BODY | preview-page NEW_FILE.ppm APP TITLE BODY",
         )),
     }
 }
