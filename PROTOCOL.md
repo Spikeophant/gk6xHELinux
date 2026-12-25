@@ -568,8 +568,9 @@ on 2026-12-24:
   It was gone again minutes later. Whether it leaves by itself is not known.
 - Reports starting with d1 or d2 are status messages, not replies.
 
-The clock of the screen, from `syncTime`, not observed. Offsets are from the first
-data byte of the 64-byte report:
+The clock of the screen, from `syncTime`, observed on 2026-12-24. The screen
+showed the right time, and its replies repeated the requests. Offsets are from
+the first data byte of the 64-byte report:
 - `aa 10` begins and `aa 11` ends.
 - `aa 17` with 56 at 5, then one digit per byte from 8: year 4, month 2, weekday 1
   (Sunday 0), day 2, hour 2 (24 hours), minute 2, second 2.

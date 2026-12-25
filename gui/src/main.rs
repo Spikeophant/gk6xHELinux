@@ -265,6 +265,7 @@ impl App {
         let left_changed = job.saved.is_some() && !undone;
         self.outcome = Some(result.map(|()| match job.kind {
             _ if job.restoring => "Undone. The earlier settings are back and verified.",
+            Kind::Clock => "Done. The screen has the time of this computer.",
             _ if !left_changed => "Already set. Nothing was written.",
             Kind::Keys | Kind::ViaKeys => "Done. The new keys are on the keyboard and verified.",
             Kind::Fn => "Done. The new Fn combos are on the keyboard and verified.",
@@ -676,7 +677,7 @@ impl App {
                 Kind::Option => "settings",
                 Kind::Profile => "profile number",
                 Kind::Switches => "switch types",
-                Kind::ViaKeys | Kind::ViaLights => "keys, knob and lighting",
+                Kind::ViaKeys | Kind::ViaLights | Kind::Clock => "keys, knob and lighting",
             };
             out = out.push(
                 row![
@@ -905,6 +906,7 @@ fn writing(job: &Job) -> Element<'_, Message> {
         _ if job.restoring => "Putting the old settings back",
         Kind::Keys | Kind::Fn | Kind::ViaKeys => "Applying your changes",
         Kind::Lights | Kind::ViaLights => "Changing the lighting",
+        Kind::Clock => "Setting the clock on the screen",
         Kind::Paint => "Painting all effects",
         Kind::Theme => "Storing the theme",
         Kind::Debounce => "Changing the debounce",
@@ -1501,6 +1503,58 @@ mod tests {
         click(&mut app, "Undo last change");
         drive_via(&mut app, &dev, Order::Restore(backup), |_| panic!());
         assert_eq!(dev.state(), via_state());
+    }
+
+    /// The screen is open already, and keeps the commands it gets.
+    impl gk68::screen::Port for FakeVia {
+        fn ask(&mut self, what: gk68::screen::Ask) -> gk68::Result<gk68::via::Report> {
+            let mut reply = what.request();
+            assert_eq!(reply[..2], [0xaa, 0xe2], "it is open, so only this is asked");
+            reply[8] = 1;
+            what.answer(&reply).unwrap()
+        }
+    }
+
+    struct FakePanel(Arc<Mutex<Vec<u8>>>, bool);
+
+    impl gk68::screen::Panel for FakePanel {
+        fn send(&mut self, frame: &gk68::screen::Frame) -> gk68::Result<Page> {
+            let page = *frame.bytes();
+            self.0.lock().unwrap().push(page[1]);
+            if self.1 && page[1] == 0x17 {
+                return Err(std::io::Error::other("no answer"));
+            }
+            frame.answer(&page).unwrap()
+        }
+    }
+
+    #[test]
+    fn the_screen_clock_is_set_with_one_click() {
+        for fails in [false, true] {
+            let dev = FakeVia::new();
+            let mut app = on_if68(&dev);
+            assign(&mut app, 0, TAB, 0x2b);
+            click(&mut app, "Set screen clock");
+            assert_eq!(app.job.as_ref().unwrap().kind, Kind::Clock);
+            assert!(ui(&app).find("Setting the clock on the screen").is_ok());
+            let sent = Arc::new(Mutex::new(vec![]));
+            let (keyboard, commands) = (dev.clone(), sent.clone());
+            drive_with(&mut app, |_| panic!("no phrase for the clock"), move |path, events, _, _| {
+                let panel = || Ok(Some(FakePanel(commands.clone(), fails)));
+                let now = gk68::screen::Moment::now;
+                writer::run_clock(|| Ok(keyboard.clone()), panel, now, |_: &str| Ok(path), events, |_| ());
+            });
+            assert_eq!(*sent.lock().unwrap(), [0x10, 0x17, 0x11]);
+            match &app.outcome {
+                Some(Ok(words)) => assert!(!fails && words.contains("time of this computer")),
+                Some(Err(e)) => assert!(fails && e.contains("Clock: no answer"), "{e}"),
+                None => panic!("no outcome"),
+            }
+            // No settings were written, there is nothing to undo, and the plan is kept.
+            assert!(dev.writes() == 0 && app.undo.is_empty() && app.reading());
+            let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
+            assert_eq!(app.via_edits.plan.len(), 1);
+        }
     }
 
     #[test]

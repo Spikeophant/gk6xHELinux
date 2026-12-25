@@ -135,7 +135,7 @@ impl Frame {
         &self.0
     }
 
-    /// Expected to begin like the request, as the keyboard's replies do.
+    /// The screen repeats the start of the request.
     pub fn answer(&self, reply: &Page) -> Option<Result<Page>> {
         match reply[..2] {
             [0xd1 | 0xd2, _] => None,
@@ -164,8 +164,7 @@ impl Ask {
         out
     }
 
-    /// The tool takes any reply. This wants the request repeated, and shows
-    /// anything else, since no real reply has been seen yet.
+    /// The keyboard repeats the request. Anything else is shown as an error.
     pub fn answer(self, reply: &Report) -> Option<Result<Report>> {
         match reply[..2] {
             // Status messages, which the tool also sets apart.
@@ -229,7 +228,7 @@ fn show(out: &mut impl Out, title: &str, lines: &BTreeSet<String>) {
 fn is_open<P: Port>(dev: &mut P, out: &mut impl Out) -> Result<bool> {
     let reply = dev.ask(Ask::MODE)?;
     let open = reply[8] == 1;
-    let _ = writeln!(out, "Screen     {}, reply {}", if open { "open" } else { "not open" }, hex(&reply));
+    let _ = writeln!(out, "Screen     {}", if open { "open" } else { "not open" });
     Ok(open)
 }
 
@@ -348,8 +347,8 @@ pub fn clock<P: Port, L: Panel>(
     let old = via::read(&mut dev, board)?;
     let result = reach(&mut dev, &mut panel, &pause, out).and_then(|mut panel| {
         let mut send = |name: &str, frame: &Frame| {
-            let reply = panel.send(frame).map_err(|e| Error::other(format!("{name}: {e}")))?;
-            let _ = writeln!(out, "{name:<10} accepted, reply {}", hex(&reply));
+            panel.send(frame).map_err(|e| Error::other(format!("{name}: {e}")))?;
+            let _ = writeln!(out, "{name:<10} accepted");
             Ok(())
         };
         let set = send("Begin", &Frame::begin()).and_then(|()| send("Clock", &Frame::clock(now()?)?));

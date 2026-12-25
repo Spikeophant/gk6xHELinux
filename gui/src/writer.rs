@@ -10,6 +10,7 @@ use gk68::live_theme::{theme_restore, theme_set};
 use gk68::rgb::{self, Lights, Paint};
 use gk68::theme::{Picture, show_args};
 use gk68::if68::IF68;
+use gk68::screen::{self, Moment};
 use gk68::{live_via, via};
 use gk68::{Device, Result, backup_path, discover, save};
 use crate::Keyboard;
@@ -41,12 +42,14 @@ pub enum Kind {
     /// Keys and the knob of the IF68. Its backups always hold everything.
     ViaKeys,
     ViaLights,
+    /// The clock on the screen of the IF68. Has a backup only if it went wrong.
+    Clock,
 }
 
 impl Kind {
     pub fn keyboard(self) -> Keyboard {
         match self {
-            Kind::ViaKeys | Kind::ViaLights => Keyboard::If68,
+            Kind::ViaKeys | Kind::ViaLights | Kind::Clock => Keyboard::If68,
             _ => Keyboard::Gk68,
         }
     }
@@ -82,6 +85,8 @@ pub enum Order {
     /// For the IF68.
     ViaKeys(live_via::Change),
     ViaLights(live_via::Change),
+    /// Set the screen to the time of this computer.
+    Clock,
     Restore(Backup),
 }
 
@@ -99,6 +104,7 @@ impl Order {
             Order::Profile(_) => Kind::Profile,
             Order::ViaKeys(_) => Kind::ViaKeys,
             Order::ViaLights(_) => Kind::ViaLights,
+            Order::Clock => Kind::Clock,
             Order::Restore(backup) => backup.kind,
         }
     }
@@ -215,6 +221,26 @@ pub fn run_via<L: via::Link>(
     let _ = events.unbounded_send(Event::Done(result.map_err(|e| e.to_string())));
 }
 
+/// Sets the clock on the screen, which is a USB device of its own.
+pub fn run_clock<P: screen::Port, L: screen::Panel>(
+    connect: impl FnMut() -> Result<P>,
+    panel: impl FnMut() -> Result<Option<L>>,
+    now: impl Fn() -> Result<Moment>,
+    path: impl FnOnce(&str) -> Result<String>,
+    events: &UnboundedSender<Event>,
+    pause: impl Fn(Duration),
+) {
+    let out = &mut LineWriter::new(Lines(events.clone()));
+    let keep = |v: &_| {
+        let path = path("if68")?;
+        save(&path, v)?;
+        let _ = events.unbounded_send(Event::Saved(path));
+        Ok(())
+    };
+    let result = screen::clock(connect, panel, &IF68, now, keep, pause, out);
+    let _ = events.unbounded_send(Event::Done(result.map_err(|e| e.to_string())));
+}
+
 fn wrong_keyboard() -> Error {
     Error::other("This change is for the other keyboard. Nothing was written")
 }
@@ -261,7 +287,7 @@ fn carry_out(
         Order::Profile(n) => {
             profile_set(dev, n, |v| keep("profile", v), confirm, pause, out)
         }
-        Order::ViaKeys(_) | Order::ViaLights(_) => Err(wrong_keyboard()),
+        Order::ViaKeys(_) | Order::ViaLights(_) | Order::Clock => Err(wrong_keyboard()),
         Order::Restore(Backup { kind, path }) => {
             let file = serde_json::from_slice(&std::fs::read(path)?)?;
             match kind {
@@ -273,7 +299,7 @@ fn carry_out(
                 Kind::Option => option_restore(dev, &file, pause, out),
                 Kind::Profile => profile_restore(dev, &file, confirm, pause, out),
                 Kind::Switches => switches_restore(dev, &file, || confirm(PHRASE), pause, out),
-                Kind::ViaKeys | Kind::ViaLights => Err(wrong_keyboard()),
+                Kind::ViaKeys | Kind::ViaLights | Kind::Clock => Err(wrong_keyboard()),
             }
         }
     }
@@ -287,6 +313,10 @@ pub fn start(order: Order, answers: Receiver<bool>) -> impl Stream<Item = Event>
     let worker = std::thread::spawn(move || {
         let path = |prefix: &str| backup_path(prefix);
         let (pause, tick) = (std::thread::sleep, Duration::from_secs(1));
+        if order == Order::Clock {
+            let connect = || via::Device::open(&IF68);
+            return run_clock(connect, via::Lcd::open, Moment::now, path, &events, pause);
+        }
         match order.kind().keyboard() {
             Keyboard::Gk68 => {
                 let open = || Device::open(&discover()?);

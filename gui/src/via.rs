@@ -113,6 +113,7 @@ pub enum Edit {
     Color(u8, u8),
     ResetLight,
     ApplyLight,
+    SetClock,
 }
 
 /// Changes only the plans. Returns what is to be written, if that was asked.
@@ -145,6 +146,7 @@ pub fn update(app: &mut App, edit: Edit) -> Option<Order> {
         Edit::Brightness(n) => light.brightness = Some(n),
         Edit::Speed(n) => light.speed = Some(n),
         Edit::Color(hue, saturation) => light.color = Some((hue, saturation)),
+        Edit::SetClock => return Some(Order::Clock),
         Edit::ResetLight => *light = Tweaks::default(),
         Edit::ApplyLight => {
             let now = state.lighting.as_ref().ok()?;
@@ -258,7 +260,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let tabs = (0..state.layers.len())
         .map(|n| chip_button(layer_name(n), n == layer && !lit, Message::ShowLayer(n)))
         .chain([chip_button("Lighting", lit, Message::Via(Edit::ShowLighting))]);
-    let tabs = row(tabs).spacing(8);
+    let clock = plain("Set screen clock", Some(Message::Via(Edit::SetClock)));
+    let tabs = row![row(tabs).spacing(8), space::horizontal(), clock].align_y(Center);
     if lit {
         return scrollable(column![tabs, lighting(app, state)].spacing(14).padding(iced::Padding::ZERO.right(16))).into();
     }

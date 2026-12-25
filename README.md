@@ -142,7 +142,7 @@ and lists what appears. It uploads nothing. Yunzii's tool has no way to close
 it again.
 
 `gk68 if68-clock --write` opens the screen and sets its clock to the local time
-of this computer. It needs the second line of `70-if68.rules`.
+of this computer. The window has a button for it. Both need the second line of `70-if68.rules`.
 
 ## Limits
 

@@ -12,12 +12,12 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   and 15 (knob) changed and were put back. 09 (store lighting) was accepted,
   but it stored unchanged values, but only stored unchanged values. New
   lighting set in the window then survived a replug, so 09 does store.
-- Tests: 140 library, 36 GUI, all passing.
+- Tests: 140 library, 37 GUI, all passing.
 
 ## Next
-1. The owner installs the new `70-if68.rules`, runs `gk68 if68-clock --write`
-   (`src/screen.rs`) and shares what it prints and what the screen shows.
-2. A clock button in the window, then pictures and GIFs.
+1. The owner tries the Set screen clock button. The command `if68-clock --write`
+   passed live on 2026-12-24 and the screen showed the right time.
+2. Pictures and GIFs.
 3. Update PROTOCOL.md with the VIA writes and the screen notes below.
 4. App rename. KeebPastel was suggested, the owner has not picked.
 
@@ -31,7 +31,8 @@ Later: Keychrons over VIA, older GK68s, multicolor effects.
   captures) and `~/.local/state/gk68/` (saved settings for undo). Keep private.
 
 ## IF68 screen, from Yunzii's web tool
-Only `aa e2` and `aa e0` were tried live, see PROTOCOL.md.
+`aa e2`, `aa e0`, `10`, `17` and `11` worked live, see PROTOCOL.md. The rest
+was never tried.
 
 The tool repeats `aa e0` every 400 ms until the screen is there, and has no
 request to close it. Replies come without a report id, so reply indexes count
