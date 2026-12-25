@@ -5,7 +5,7 @@ use crate::Result;
 use crate::decode::usage;
 use crate::keymap::phrase_from;
 use crate::live_keymap::STUCK;
-use crate::via::{Board, Lighting, Link, Report, State, keycode, read, read_lighting};
+use crate::via::{Board, Lighting, Link, Report, State, read, read_lighting};
 use serde_json::{Value, json};
 use std::io::{Error, Write as Out};
 use std::time::Duration;
@@ -32,8 +32,13 @@ impl Write {
 
     fn assign(board: &Board, spot: Spot, code: u16) -> Result<Self> {
         // The bootloader, the EEPROM reset, and the maker's own boot keys.
-        if (0x7c00..=0x7c03).contains(&code) || board.never.contains(&code) {
-            return Err(Error::other(format!("{} may not be assigned", keycode(code, board.custom))));
+        // Those of today are nothing on an old one, where `reset` and `never` have its own.
+        let moved = match (spot, board.reset_at) {
+            (Spot::Key { layer, row, col }, Some(at)) => code == board.reset && at != (layer, row, col),
+            _ => false,
+        };
+        if moved || (0x7c00..=0x7c03).contains(&code) || board.never.contains(&code) {
+            return Err(Error::other(format!("{} may not be assigned", board.name(code))));
         }
         let [high, low] = code.to_be_bytes();
         let count = board.layers.len() as u8;
@@ -45,20 +50,21 @@ impl Write {
             {
                 Ok(Self::new(&[0x05, layer, row, col, high, low]))
             }
-            Spot::Knob { layer, clockwise } if layer < count => {
+            Spot::Knob { layer, clockwise } if layer < count && board.knob.is_some() => {
                 Ok(Self::new(&[0x15, layer, 0, clockwise.into(), high, low]))
             }
             _ => Err(Error::other("This key may not be changed")),
         }
     }
 
-    fn light(value: u8, data: &[u8]) -> Self {
-        Self::new(&[&[0x07, 3, value], data].concat())
+    fn light(board: &Board, value: u8, data: &[u8]) -> Self {
+        let head: &[u8] = if board.old { &[0x07, 0x7f + value] } else { &[0x07, 3, value] };
+        Self::new(&[head, data].concat())
     }
 
     /// Stores the lighting as it is now.
-    fn keep_lighting() -> Self {
-        Self::new(&[0x09, 3])
+    fn keep_lighting(board: &Board) -> Self {
+        Self::new(if board.old { &[0x09] } else { &[0x09, 3] })
     }
 
     pub fn bytes(&self) -> &Report {
@@ -81,6 +87,13 @@ impl Write {
 /// What a window or command may assign. The reset key is left out.
 pub fn choices(board: &Board) -> Vec<u16> {
     let plain = (0..=1).chain(4..=82).chain([101]).chain(104..=115).chain(224..=231);
+    if board.old {
+        // Shift with a letter or symbol, media, Esc/Grave, lights but for speed, and the
+        // mouse. Lights and speed are not stored together there.
+        let shifted = 0x0204..=0x0238;
+        let special = (0xa8..=0xbe).chain([0x5c16]).chain(0x5cc2..=0x5cca).chain(0xf0..=0xfc);
+        return plain.chain(shifted).chain(special).collect();
+    }
     let media = 0xa8..=0xc2;
     let custom = (0..board.custom.len() as u16).map(|n| 0x7e00 + n);
     plain
@@ -120,12 +133,15 @@ impl Change {
         let allowed = choices(board);
         for &(spot, code) in &self.keys {
             if !allowed.contains(&code) {
-                return Err(Error::other(format!("{} may not be assigned", keycode(code, board.custom))));
+                return Err(Error::other(format!("{} may not be assigned", board.name(code))));
             }
             *place(&mut out, board, spot).ok_or_else(|| Error::other("No such key"))? = code;
         }
         if (self.effect, self.brightness, self.speed, self.color) != (None, None, None, None) {
             let light = out.lighting.as_mut().map_err(|e| Error::other(e.clone()))?;
+            if board.old && self.speed.is_some_and(|speed| speed != light.speed) {
+                return Err(Error::other("This keyboard cannot store the speed"));
+            }
             light.effect = self.effect.unwrap_or(light.effect);
             light.brightness = self.brightness.unwrap_or(light.brightness);
             light.speed = self.speed.unwrap_or(light.speed);
@@ -141,9 +157,14 @@ impl Change {
 /// The key and knob requests that turn one state into another. An error if the
 /// states differ somewhere that may not be written.
 fn assignments(board: &Board, from: &State, to: &State) -> Result<Vec<Write>> {
-    // Today's numbers would do something else there, up to starting the bootloader.
-    if board.old {
-        return Err(Error::other(format!("Nothing can be written to the {} yet", board.usb.name)));
+    for &((row, col), code) in board.proof {
+        let at = usize::from(row) * usize::from(board.cols) + usize::from(col);
+        if from.layers.first().and_then(|layer| layer.get(at)) != Some(&code) {
+            return Err(Error::other(format!(
+                "Row {}, key {} is not {}, so this keyboard may number its keys differently. Nothing was written",
+                row + 1, col + 1, board.name(code)
+            )));
+        }
     }
     let shape = |s: &State| (s.layers.len(), s.knob.as_ref().map(Vec::len).ok());
     if shape(from) != shape(to) {
@@ -167,16 +188,56 @@ fn assignments(board: &Board, from: &State, to: &State) -> Result<Vec<Write>> {
     Ok(out)
 }
 
-fn light(dev: &mut impl Link, to: &mut Lighting, exact: bool, pause: &impl Fn(Duration)) -> Result<()> {
-    let now = read_lighting(dev)?;
-    if now.effect != to.effect {
-        dev.write(&Write::light(2, &[to.effect]))?;
+/// For rgblight of QMK 0.13. Rainbows ignore a new hue and breathing a new brightness,
+/// so those are set while it shows a solid color. When off, only a second request
+/// for an effect counts, since the first one only turns it on.
+fn old_light(dev: &mut impl Link, board: &Board, to: &Lighting, pause: &impl Fn(Duration)) -> Result<()> {
+    const SOLID: u8 = 1;
+    let mut now = read_lighting(dev, board)?;
+    let effect = |dev: &mut _, now: &mut Lighting, new: u8| -> Result<()> {
+        for _ in 0..if now.effect == 0 { 2 } else { 1 } {
+            Link::write(dev, &Write::light(board, 2, &[new]))?;
+            pause(SETTLE);
+        }
+        now.effect = new;
+        Ok(())
+    };
+    if (now.hue, now.saturation, now.brightness) != (to.hue, to.saturation, to.brightness) {
+        if now.effect != SOLID {
+            effect(dev, &mut now, SOLID)?;
+        }
+        dev.write(&Write::light(board, 4, &[to.hue, to.saturation]))?;
+        dev.write(&Write::light(board, 1, &[to.brightness]))?;
     }
     if now.speed != to.speed {
-        dev.write(&Write::light(3, &[to.speed]))?;
+        dev.write(&Write::light(board, 3, &[to.speed]))?;
+    }
+    if now.effect != to.effect {
+        effect(dev, &mut now, to.effect)?;
+    }
+    pause(SETTLE);
+    Ok(())
+}
+
+fn light(
+    dev: &mut impl Link,
+    board: &Board,
+    to: &mut Lighting,
+    exact: bool,
+    pause: &impl Fn(Duration),
+) -> Result<()> {
+    if board.old {
+        return old_light(dev, board, to, pause);
+    }
+    let now = read_lighting(dev, board)?;
+    if now.effect != to.effect {
+        dev.write(&Write::light(board, 2, &[to.effect]))?;
+    }
+    if now.speed != to.speed {
+        dev.write(&Write::light(board, 3, &[to.speed]))?;
     }
     if (now.hue, now.saturation) != (to.hue, to.saturation) {
-        dev.write(&Write::light(4, &[to.hue, to.saturation]))?;
+        dev.write(&Write::light(board, 4, &[to.hue, to.saturation]))?;
     }
     pause(SETTLE);
     if now.brightness == to.brightness {
@@ -187,9 +248,9 @@ fn light(dev: &mut impl Link, to: &mut Lighting, exact: bool, pause: &impl Fn(Du
     let want = to.brightness;
     let mut got = vec![];
     for n in want..=want.saturating_add(3) {
-        dev.write(&Write::light(1, &[n]))?;
+        dev.write(&Write::light(board, 1, &[n]))?;
         pause(SETTLE);
-        let read = read_lighting(dev)?.brightness;
+        let read = read_lighting(dev, board)?.brightness;
         if read == want {
             return Ok(());
         }
@@ -198,7 +259,7 @@ fn light(dev: &mut impl Link, to: &mut Lighting, exact: bool, pause: &impl Fn(Du
     if exact || want.abs_diff(got[0]) > 3 {
         return Err(Error::other(format!("brightness reads {}, not {want}", got[0])));
     }
-    dev.write(&Write::light(1, &[want]))?;
+    dev.write(&Write::light(board, 1, &[want]))?;
     to.brightness = got[0];
     pause(SETTLE);
     Ok(())
@@ -222,7 +283,7 @@ fn apply(
     }
     if from.lighting != to.lighting {
         if let Ok(lighting) = &mut to.lighting {
-            light(dev, lighting, exact, pause)?;
+            light(dev, board, lighting, exact, pause)?;
         }
     }
     let got = read(dev, board)?;
@@ -313,7 +374,7 @@ pub fn set(
         }
         if now.lighting != old.lighting {
             kept = true;
-            dev.write(&Write::keep_lighting())?;
+            dev.write(&Write::keep_lighting(board))?;
         }
         Ok(())
     });
@@ -322,7 +383,7 @@ pub fn set(
     };
     let mut back = undo(dev, board, &old, &pause);
     if back.is_ok() && kept {
-        back = dev.write(&Write::keep_lighting());
+        back = dev.write(&Write::keep_lighting(board));
     }
     Err(Error::other(match back {
         Ok(()) => format!("{e}. The old settings are back and verified"),
@@ -363,14 +424,14 @@ pub fn restore(
         return Ok(());
     }
     undo(dev, board, &saved, &pause)
-        .and_then(|()| dev.write(&Write::keep_lighting()))
+        .and_then(|()| dev.write(&Write::keep_lighting(board)))
         .map_err(|e| Error::other(format!("RESTORE NOT VERIFIED: {e}")))?;
     let _ = writeln!(out, "Restored   everything matches the backup");
     Ok(())
 }
 
-/// The first live use of each write. One step of speed, then a key and a knob
-/// direction on the last layer, each put back before the next.
+/// The first live use of each write. One step of speed, or of brightness on an old one,
+/// then a key and a knob direction on the last layer, each put back before the next.
 pub fn test(
     dev: &mut impl Link,
     board: &Board,
@@ -381,13 +442,19 @@ pub fn test(
     let old = read(dev, board)?;
     let layer = old.layers.len() as u8 - 1;
     let (row, col) = board.spare;
-    let speed = old.lighting.as_ref().map_err(|e| Error::other(e.clone()))?.speed;
-    let speed = if speed == 0 { 1 } else { speed - 1 };
-    let steps = [
-        ("lighting speed", Change { speed: Some(speed), ..Change::default() }),
+    let lighting = old.lighting.as_ref().map_err(|e| Error::other(e.clone()))?;
+    let near = |n: u8| Some(if n == 0 { 1 } else { n - 1 });
+    let mut steps = vec![
+        if board.old {
+            ("brightness", Change { brightness: near(lighting.brightness), ..Change::default() })
+        } else {
+            ("lighting speed", Change { speed: near(lighting.speed), ..Change::default() })
+        },
         ("one key", Change { keys: vec![(Spot::Key { layer, row, col }, 0)], ..Change::default() }),
-        ("the knob", Change { keys: vec![(Spot::Knob { layer, clockwise: true }, 0)], ..Change::default() }),
     ];
+    if board.knob.is_some() {
+        steps.push(("the knob", Change { keys: vec![(Spot::Knob { layer, clockwise: true }, 0)], ..Change::default() }));
+    }
     let mut states = vec![];
     for (name, change) in &steps {
         let new = change.on(board, &old)?;
@@ -413,7 +480,7 @@ pub fn test(
         }
     }
     // The lighting is as it was, so storing it changes nothing.
-    match dev.write(&Write::keep_lighting()) {
+    match dev.write(&Write::keep_lighting(board)) {
         Ok(()) => _ = writeln!(out, "Passed     storing the lighting was accepted"),
         Err(e) => {
             let _ = writeln!(out, "FAILED     storing the lighting: {e}");
@@ -668,10 +735,10 @@ mod tests {
         let mut rounded = 0;
         for want in 0..=255 {
             let mut dev = sim();
-            let mut to = read_lighting(&mut dev).unwrap();
+            let mut to = read_lighting(&mut dev, &IF68).unwrap();
             to.brightness = want;
-            let exact = light(&mut dev, &mut to.clone(), true, &|_| ()).is_ok();
-            light(&mut dev, &mut to, false, &|_| ()).unwrap();
+            let exact = light(&mut dev, &IF68, &mut to.clone(), true, &|_| ()).is_ok();
+            light(&mut dev, &IF68, &mut to, false, &|_| ()).unwrap();
             assert_eq!(exact, to.brightness == want, "{want}");
             rounded += u32::from(!exact);
         }
@@ -768,11 +835,190 @@ mod tests {
         assert_eq!(must_type(&IF68, &old, &new).unwrap(), Some("yes"));
     }
 
+    use crate::ut472::UT472;
+
+    /// A stock UT47.2, with lighting as in rgblight.c and via.c of QMK 0.13.
+    #[derive(Clone, PartialEq, Debug)]
+    struct Old {
+        keys: Vec<u16>,
+        on: bool,
+        /// Mode, hue, saturation, brightness.
+        light: [u8; 4],
+        stored: (bool, [u8; 4]),
+        writes: Vec<Report>,
+        ignored: Vec<usize>,
+    }
+
+    fn old() -> Old {
+        let mut keys = vec![1; 48 * 4];
+        for (n, key) in keys[..26].iter_mut().enumerate() {
+            *key = 4 + n as u16;
+        }
+        (keys[2 * 12 + 11], keys[3 * 12 + 4], keys[3 * 12 + 7]) = (0x5cd9, 0x5102, 0x5101);
+        keys[48 + 36] = 0x5c00;
+        let light = [7, 0, 255, 255];
+        Old { keys, on: true, light, stored: (true, light), writes: vec![], ignored: vec![] }
+    }
+
+    impl Old {
+        fn clean(&self) -> Old {
+            Old { writes: vec![], ignored: vec![], ..self.clone() }
+        }
+        fn mode(&mut self, mode: u8) {
+            if self.on {
+                self.light[0] = mode.max(1);
+            }
+        }
+        fn color(&mut self, [mut hue, saturation, mut value]: [u8; 3]) {
+            if !self.on {
+                return;
+            }
+            match self.light[0] {
+                2..=5 => value = self.light[3],
+                6..=14 => hue = self.light[1],
+                _ => (),
+            }
+            self.light[1..].copy_from_slice(&[hue, saturation, value]);
+        }
+    }
+
+    impl Link for Old {
+        fn read(&mut self, what: Read) -> Result<Report> {
+            let mut b = what.request();
+            let [mode, hue, saturation, value] = self.light;
+            match (b[0], b[1]) {
+                (0x01, _) => b[2] = 9,
+                (0x11, _) => b[1] = 4,
+                (0x12, _) => {
+                    let at = usize::from(u16::from_be_bytes([b[1], b[2]])) / 2;
+                    for n in 0..usize::from(b[3]) / 2 {
+                        b[4 + 2 * n..][..2].copy_from_slice(&self.keys[at + n].to_be_bytes());
+                    }
+                }
+                (0x08, 0x80) => b[2] = value,
+                (0x08, 0x81) => b[2] = if self.on { mode } else { 0 },
+                (0x08, 0x82) => (),
+                (0x08, 0x83) => b[2..4].copy_from_slice(&[hue, saturation]),
+                other => panic!("{other:x?} is unknown to it"),
+            }
+            Ok(b)
+        }
+
+        fn write(&mut self, what: &Write) -> Result<()> {
+            let b = *what.bytes();
+            self.writes.push(b);
+            if self.ignored.contains(&self.writes.len()) {
+                return Ok(());
+            }
+            let [_, hue, saturation, value] = self.light;
+            match (b[0], b[1]) {
+                (0x05, layer) => {
+                    let at = usize::from(layer) * 48 + usize::from(b[2]) * 12 + usize::from(b[3]);
+                    self.keys[at] = u16::from_be_bytes([b[4], b[5]]);
+                }
+                (0x07, 0x80) => self.color([hue, saturation, b[2]]),
+                (0x07, 0x81) => {
+                    self.mode(b[2]);
+                    self.on = b[2] != 0;
+                }
+                (0x07, 0x83) => self.color([b[2], b[3], value]),
+                (0x09, 0) => self.stored = (self.on, self.light),
+                other => panic!("{other:x?} must never be sent"),
+            }
+            Ok(())
+        }
+    }
+
+    fn run_old(dev: &mut Old, change: &Change, yes: bool) -> (std::result::Result<(), String>, Option<Value>) {
+        let mut saved = None;
+        let keep = |v: &Value| {
+            saved = Some(v.clone());
+            Ok(())
+        };
+        let result = set(dev, &UT472, change, keep, |_| Ok(yes), |_| (), &mut vec![]);
+        (result.map_err(|e| e.to_string()), saved)
+    }
+
     #[test]
-    fn old_keyboards_are_refused() {
-        let old = read(&mut sim(), &IF68).unwrap();
-        assert!(assignments(&IF68, &old, &old).is_ok());
-        let error = assignments(&crate::ut472::UT472, &old, &old).err().unwrap();
-        assert!(error.to_string().contains("yet"));
+    fn an_old_keyboard_changes_between_all_effects_and_back() {
+        for from in 0..35 {
+            for to in 0..35 {
+                let mut dev = old();
+                dev.on = from != 0;
+                // The mode it hides while it is off is lost, so that one starts as solid.
+                dev.light = [from.max(1), 9, 100, 200];
+                dev.stored = (dev.on, dev.light);
+                let before = dev.clean();
+                let change = Change { effect: Some(to), brightness: Some(50), color: Some((70, 80)), ..Change::default() };
+                let (result, saved) = run_old(&mut dev, &change, true);
+                result.unwrap_or_else(|e| panic!("{from} to {to}: {e}"));
+                assert_eq!((dev.on, dev.light), (to != 0, [to.max(1), 70, 80, 50]), "{from} to {to}");
+                assert_eq!(dev.stored, (dev.on, dev.light));
+                restore(&mut dev, &UT472, &saved.unwrap(), |_| (), &mut vec![]).unwrap();
+                assert_eq!(dev.clean(), before, "{to} back to {from}");
+            }
+        }
+        let speed = Change { speed: Some(1), ..Change::default() };
+        let mut dev = old();
+        assert!(run_old(&mut dev, &speed, true).0.is_err() && dev.writes.is_empty());
+        // An effect that does not come is undone and not stored.
+        let mut dev = Old { ignored: vec![1], ..old() };
+        assert!(run_old(&mut dev, &Change { effect: Some(24), ..Change::default() }, true).0.unwrap_err().contains("back and verified"));
+        assert_eq!(dev.clean(), old());
+    }
+
+    #[test]
+    fn the_bootloader_key_goes_away_and_only_back_there() {
+        let boot = Spot::Key { layer: 1, row: 3, col: 0 };
+        let mut dev = old();
+        let (result, saved) = run_old(&mut dev, &keys(&[(boot, 1)]), true);
+        result.unwrap();
+        assert_eq!(dev.keys[84], 1);
+        let saved = saved.unwrap();
+        restore(&mut dev, &UT472, &saved, |_| (), &mut vec![]).unwrap();
+        assert_eq!(dev.clean(), old());
+        // Not from a file that has it somewhere else.
+        let mut file = saved.clone();
+        file["layers"][0][0] = json!(0x5c00);
+        assert!(restore(&mut dev.clean(), &UT472, &file, |_| (), &mut vec![]).is_err());
+    }
+
+    #[test]
+    fn an_old_keyboard_refuses_what_is_not_safe() {
+        let q = Spot::Key { layer: 0, row: 0, col: 1 };
+        let at = |layer, row, col| Spot::Key { layer, row, col };
+        let mut cases = vec![(at(0, 3, 4), 4), (at(1, 3, 7), 4), (at(0, 2, 11), 4), (at(0, 3, 6), 4), (at(4, 0, 0), 4)];
+        cases.push((Spot::Knob { layer: 0, clockwise: true }, 4));
+        // Also what is safe with the numbers of today.
+        cases.extend([0x5c00, 0x5c01, 0x5cde, 0x5cdf, 0x7c00, 0x7820, 0x5200, 0xc0].map(|code| (q, code)));
+        for (spot, code) in cases {
+            let mut dev = old();
+            let (result, saved) = run_old(&mut dev, &keys(&[(spot, code)]), true);
+            assert!(result.is_err() && saved.is_none() && dev.writes.is_empty(), "{spot:?} {code:x}");
+        }
+        // Shift/Enter as QMK 0.12 has it, so all numbers differ.
+        let mut dev = old();
+        dev.keys[2 * 12 + 11] = 0x5c9f;
+        assert!(run_old(&mut dev, &keys(&[(q, 4)]), true).0.unwrap_err().contains("differently") && dev.writes.is_empty());
+        assert!(test(&mut dev, &UT472, |_| Ok(()), |_| (), &mut vec![]).is_err() && dev.writes.is_empty());
+        // All that can be picked has a name, and no choice is one of those.
+        for code in choices(&UT472) {
+            assert!(!UT472.name(code).starts_with("0x"), "{code:x}");
+            assert!(Write::assign(&UT472, q, code).is_ok() && code != UT472.reset);
+        }
+        let mut dev = old();
+        let error = run_old(&mut dev, &keys(&[(q, 4)]), false).0.unwrap_err();
+        assert!(error.contains("not confirmed") && dev.clean() == old());
+    }
+
+    #[test]
+    fn the_live_test_of_an_old_keyboard() {
+        let mut dev = old();
+        let mut out = vec![];
+        test(&mut dev, &UT472, |_| Ok(()), |_| (), &mut out).unwrap();
+        assert_eq!((String::from_utf8(out).unwrap().matches("Passed").count(), dev.clean()), (3, old()));
+        let keys: Vec<_> = dev.writes.iter().filter(|b| b[0] == 5).map(|b| b[1..6].to_vec()).collect();
+        // The key next to Tab's layer that does nothing, and back.
+        assert_eq!(keys, [[3, 2, 5, 0, 0], [3, 2, 5, 0, 1]]);
     }
 }

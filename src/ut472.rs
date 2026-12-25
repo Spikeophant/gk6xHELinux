@@ -1,6 +1,6 @@
 //! The Keyhive UT47.2, a 40% keyboard with QMK. Layout and layers come from
 //! keyboards/keyhive/ut472 in qmk_firmware (tag 0.22.0, and master on 2026-12-25).
-//! Only read so far. With the right layer key, left Ctrl starts its bootloader.
+//! Changes go through live_via. With the right layer key, left Ctrl starts its bootloader.
 use crate::Usb;
 use crate::via::{Board, DESC};
 
@@ -46,9 +46,13 @@ pub const UT472: Board = Board {
     // Shift/Enter, and the keys for layers 2 and 1.
     locked: &[(2, 11), (3, 4), (3, 7)],
     spare: (2, 5),
-    // It has no key of its own for that. This one is never assigned anyway.
-    reset: 0x7c00,
-    never: &[],
+    // The bootloader, which is stock with the right layer key and left Ctrl.
+    reset: 0x5c00,
+    reset_at: Some((1, 3, 0)),
+    // Shift/Enter has other numbers in QMK up to 0.12.
+    proof: &[((2, 11), 0x5cd9), ((3, 4), 0x5102), ((3, 7), 0x5101)],
+    // Debug, and the neighbors of the EEPROM reset, which is 5cde by QMK's list.
+    never: &[0x5c01, 0x5cda, 0x5cdb, 0x5cdc, 0x5cdd, 0x5cde, 0x5cdf],
     custom: &[],
     // By rgblight's mode, as in rgblight.h of QMK 0.13. It has more after these.
     effects: &[

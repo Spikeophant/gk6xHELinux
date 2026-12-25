@@ -749,4 +749,8 @@ has it from VIA 11 on (0.19). 11 says 4 layers, and 12 reads them, 4 rows of 12.
   layout agree: 5102 and 5101 hold a layer, 5cc2 is light on/off, 5cd9 Shift/Enter, 5c00
   the bootloader. Versions up to 0.12.0 do not agree.
 - By that list 5cde is EEPROM_RESET. Not seen on the board, so 5cda to 5cdf are all avoided.
-- Not tried: any write.
+- Writes, from via.c and rgblight.c of QMK 0.13.0, and working live on 2026-12-25: 05 layer row col
+  code sets a key and stores it at once. 07 with 80, 81 or 83 sets lighting in RAM, 09 stores it.
+- By that code a rainbow ignores a new hue and breathing a new brightness, and while the
+  light is off only a second 81 sets the effect. So color is set while it shows solid (1).
+- The speed is not in the 32 bits that are stored with the rest, so we never change it.

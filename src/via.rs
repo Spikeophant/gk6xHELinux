@@ -43,8 +43,14 @@ pub struct Board {
     pub locked: &'static [(u8, u8)],
     /// Does nothing special on the last layer, so live_via::test uses it.
     pub spare: (u8, u8),
-    /// Wipes all settings. Can be taken off a key, but not put on one.
+    /// Wipes all settings, or starts the bootloader. Can be taken off a key, but not
+    /// put on one. An undo may put it back, if `reset_at` is set only there.
     pub reset: u16,
+    /// Layer, row and column.
+    pub reset_at: Option<(u8, u8, u8)>,
+    /// Locked keys of the first layer that show how special keys are numbered. Nothing
+    /// is written if they hold anything else.
+    pub proof: &'static [((u8, u8), u16)],
     /// Never assigned at all.
     pub never: &'static [u16],
     /// Names of the maker's own keycodes, from 7e00 up.
@@ -306,7 +312,10 @@ fn knob(dev: &mut impl Link, count: u8) -> Result<Vec<[u16; 2]>> {
     (0..count).map(|layer| Ok([turn(layer, false)?, turn(layer, true)?])).collect()
 }
 
-pub(crate) fn read_lighting(dev: &mut impl Link) -> Result<Lighting> {
+pub(crate) fn read_lighting(dev: &mut impl Link, board: &Board) -> Result<Lighting> {
+    if board.old {
+        return read_old_lighting(dev);
+    }
     lighting(|light| {
         let reply = dev.read(Read(Kind::Light(light)))?;
         Ok([reply[3], reply[4]])
@@ -367,12 +376,10 @@ pub fn read(dev: &mut impl Link, board: &Board) -> Result<State> {
             Some(_) => knob(dev, count).map_err(|e| e.to_string()),
             None => Err("There is no knob".into()),
         },
-        lighting: if board.old {
-            read_old_lighting(dev).map_err(|e| e.to_string())
-        } else if protocol < 11 {
+        lighting: if protocol < 11 && !board.old {
             Err("This firmware is too old to tell".into())
         } else {
-            read_lighting(dev).map_err(|e| e.to_string())
+            read_lighting(dev, board).map_err(|e| e.to_string())
         },
     })
 }
@@ -386,7 +393,8 @@ fn modern(old: u16) -> Option<u16> {
         0xf0..=0xf3 => 0xcd + (old - 0xf0),
         0xf4..=0xf8 => 0xd1 + (old - 0xf4),
         0xf9..=0xfc => 0xd9 + (old - 0xf9),
-        0..=0xe7 | 0x0100..=0x1fff | 0x4000..=0x4fff => old,
+        // Between them are Fn keys that are gone today.
+        0..=0xbe | 0xe0..=0xe7 | 0x0100..=0x1fff | 0x4000..=0x4fff => old,
         0x5010..=0x501f => 0x5200 + (n & 15),
         0x5100..=0x511f => 0x5220 + n,
         0x5200..=0x521f => 0x5240 + n,

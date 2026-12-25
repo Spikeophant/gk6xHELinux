@@ -114,6 +114,24 @@ fn main() -> Result<()> {
             let mut dev = via::Device::open(&IF68)?;
             print!("{}", via::render(&via::read(&mut dev, &IF68)?, &IF68));
         }
+        [cmd, flag] if cmd == "ut472-test" && flag == "--write" => {
+            let path = backup_path("ut472")?;
+            let mut dev = via::Device::open(&UT472)?;
+            ignore_signals();
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Undo with  gk68 ut472-restore {path}");
+                Ok(())
+            };
+            live_via::test(&mut dev, &UT472, keep, std::thread::sleep, &mut io::stdout())?;
+            println!("UT47.2 write test passed. Everything is as it was.");
+        }
+        [cmd, path] if cmd == "ut472-restore" => {
+            let file = serde_json::from_slice(&fs::read(path)?)?;
+            let mut dev = via::Device::open(&UT472)?;
+            ignore_signals();
+            live_via::restore(&mut dev, &UT472, &file, std::thread::sleep, &mut io::stdout())?;
+        }
         [cmd] if cmd == "ut472-read" => {
             let mut dev = via::Device::open(&UT472)?;
             print!("{}", via::render(&via::read(&mut dev, &UT472)?, &UT472));
@@ -524,7 +542,7 @@ fn main() -> Result<()> {
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
                  | keymap FILE [--layer 0-3] KEY=ACTION... \
-                 | semitek-identity | semitek-light-test --write | semitek-map --write | semitek-learn --write | semitek-theme FILE --write | semitek-save FILE --write | semitek-counts | semitek-keys KEY=ACTION... --write | semitek-fn KEY=ACTION... --write | semitek-layer FILE --write | ut472-read | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | if68-picture-test --write | if68-live-test --write | if68-switch-test --write | if68-erase-test --write | key-set KEY=ACTION... | key-restore FILE \
+                 | semitek-identity | semitek-light-test --write | semitek-map --write | semitek-learn --write | semitek-theme FILE --write | semitek-save FILE --write | semitek-counts | semitek-keys KEY=ACTION... --write | semitek-fn KEY=ACTION... --write | semitek-layer FILE --write | ut472-read | ut472-test --write | ut472-restore FILE | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | if68-picture-test --write | if68-live-test --write | if68-switch-test --write | if68-erase-test --write | key-set KEY=ACTION... | key-restore FILE \
                  | fn-test --write | fn-set [--mac] KEY=ACTION... | fn-restore FILE",
             ));
         }

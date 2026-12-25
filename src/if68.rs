@@ -52,6 +52,8 @@ pub const IF68: Board = Board {
     // U, which sends a plain U there.
     spare: (1, 7),
     reset: 0x7e0a,
+    reset_at: None,
+    proof: &[],
     // Screen restart is said to be harmless, but on the related RT82 the names
     // are off by one there, and it starts the bootloader.
     never: &[0x7e14, 0x7e15, 0x7e16],

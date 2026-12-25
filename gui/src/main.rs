@@ -45,6 +45,7 @@ enum Keyboard {
     Gk68,
     If68,
     Gk64,
+    Ut472,
 }
 
 impl Keyboard {
@@ -53,6 +54,16 @@ impl Keyboard {
             Keyboard::Gk68 => "GK68",
             Keyboard::If68 => "IF68",
             Keyboard::Gk64 => "GK64",
+            Keyboard::Ut472 => "UT47.2",
+        }
+    }
+
+    /// What the VIA page needs to know, for those it is for.
+    fn via(self) -> Option<&'static gk68::via::Board> {
+        match self {
+            Keyboard::If68 => Some(&gk68::if68::IF68),
+            Keyboard::Ut472 => Some(&gk68::ut472::UT472),
+            Keyboard::Gk68 | Keyboard::Gk64 => None,
         }
     }
 }
@@ -61,10 +72,10 @@ impl Keyboard {
 fn plugged() -> Vec<Keyboard> {
     let there = |keyboard: &Keyboard| match keyboard {
         Keyboard::Gk68 => gk68::discover().is_ok(),
-        Keyboard::If68 => gk68::via::attached(&gk68::if68::IF68),
+        Keyboard::If68 | Keyboard::Ut472 => keyboard.via().is_some_and(gk68::via::attached),
         Keyboard::Gk64 => gk68::semitek::attached(),
     };
-    [Keyboard::Gk68, Keyboard::If68, Keyboard::Gk64].into_iter().filter(there).collect()
+    [Keyboard::Gk68, Keyboard::If68, Keyboard::Gk64, Keyboard::Ut472].into_iter().filter(there).collect()
 }
 
 /// What is plugged in, every second. Only once it is the same twice, since a new
@@ -250,7 +261,7 @@ impl App {
             via: via::Status::Reading,
             layer: 0,
             place: None,
-            via_edits: via::Edits::new(),
+            via_edits: via::Edits::new(Keyboard::If68, &gk68::if68::IF68),
             job: None,
             outcome: None,
             undo: vec![],
@@ -313,7 +324,7 @@ impl App {
         // These undo themselves. No backup means nothing was written.
         let undone = failed && matches!(
             job.kind,
-            Kind::Keys | Kind::Fn | Kind::Switches | Kind::Option | Kind::Profile | Kind::ViaKeys | Kind::ViaLights
+            Kind::Keys | Kind::Fn | Kind::Switches | Kind::Option | Kind::Profile | Kind::ViaKeys(_) | Kind::ViaLights(_)
         ) && !stuck;
         let left_changed = job.saved.is_some() && !undone;
         self.outcome = Some(result.map(|()| match job.kind {
@@ -323,9 +334,9 @@ impl App {
             Kind::Gk64Layer => "Done. The keyboard checked and stored it on layer 3. Press Fn+R to use it, and again to leave.",
             Kind::Gk64Lights => "Done. The keyboard checked and stored the theme on layer 3. Press Fn+R to see it.",
             _ if !left_changed => "Already set. Nothing was written.",
-            Kind::Keys | Kind::ViaKeys => "Done. The new keys are on the keyboard and verified.",
+            Kind::Keys | Kind::ViaKeys(_) => "Done. The new keys are on the keyboard and verified.",
             Kind::Fn => "Done. The new Fn combos are on the keyboard and verified.",
-            Kind::Lights | Kind::ViaLights => "Done. The new lighting is on the keyboard and verified.",
+            Kind::Lights | Kind::ViaLights(_) => "Done. The new lighting is on the keyboard and verified.",
             Kind::Paint => "Done. All 17 effects were written. Try Fn+[ and Fn+]. Undo brings back only the effect showing.",
             Kind::Debounce => "Done. The new debounce is on the keyboard and verified.",
             Kind::Option => "Done. The new setting is on the keyboard and verified.",
@@ -348,7 +359,7 @@ impl App {
         if !failed && job.kind.lighting() {
             self.draft = Draft::default();
         }
-        if !failed && job.kind == Kind::ViaLights {
+        if !failed && matches!(job.kind, Kind::ViaLights(_)) {
             self.via_edits.light = via::Tweaks::default();
         }
         if !failed && job.kind == Kind::Gk64Layer {
@@ -431,10 +442,18 @@ impl App {
                     self.keyboard = keyboard;
                     self.outcome = None;
                 }
+                if let Some(board) = keyboard.via().filter(|_| self.via_edits.keyboard != keyboard) {
+                    // Plans are only for the keyboard they were made on.
+                    self.via_edits = via::Edits::new(keyboard, board);
+                    (self.layer, self.place) = (0, None);
+                }
                 self.set_reading();
                 return match keyboard {
                     Keyboard::Gk68 => Task::perform(async { read_board() }, Message::Loaded),
-                    Keyboard::If68 => Task::perform(async { via::read() }, Message::ViaLoaded),
+                    Keyboard::If68 | Keyboard::Ut472 => {
+                        let board = self.via_edits.board;
+                        Task::perform(async { via::read(board) }, Message::ViaLoaded)
+                    }
                     Keyboard::Gk64 => Task::perform(async { gk64::read() }, Message::Gk64Loaded),
                 };
             }
@@ -669,7 +688,7 @@ impl App {
     fn set_reading(&mut self) {
         match self.keyboard {
             Keyboard::Gk68 => self.status = Status::Reading,
-            Keyboard::If68 => self.via = via::Status::Reading,
+            Keyboard::If68 | Keyboard::Ut472 => self.via = via::Status::Reading,
             Keyboard::Gk64 => self.gk64 = gk64::Status::Reading,
         }
     }
@@ -678,7 +697,7 @@ impl App {
     fn reading(&self) -> bool {
         !self.plugged.is_empty() && match self.keyboard {
             Keyboard::Gk68 => matches!(self.status, Status::Reading),
-            Keyboard::If68 => matches!(self.via, via::Status::Reading),
+            Keyboard::If68 | Keyboard::Ut472 => matches!(self.via, via::Status::Reading),
             Keyboard::Gk64 => matches!(self.gk64, gk64::Status::Reading),
         }
     }
@@ -723,7 +742,7 @@ impl App {
         let reading = self.reading();
         let failed = match self.keyboard {
             Keyboard::Gk68 => matches!(self.status, Status::Failed(_)),
-            Keyboard::If68 => matches!(self.via, via::Status::Failed(_)),
+            Keyboard::If68 | Keyboard::Ut472 => matches!(self.via, via::Status::Failed(_)),
             Keyboard::Gk64 => matches!(self.gk64, gk64::Status::Failed(_)),
         };
         let (dot, state) = match () {
@@ -748,9 +767,9 @@ impl App {
         let body = match &self.status {
             _ if let Some(job) = &self.job => writing(job),
             _ if self.plugged.is_empty() => {
-                note("Plug in a GK68, IF68 or GK64 by USB. It shows up here by itself.", MUTED)
+                note("Plug in a GK68, IF68, GK64 or UT47.2 by USB. It shows up here by itself.", MUTED)
             }
-            _ if self.keyboard == Keyboard::If68 => responsive(|room| via::view(self, room)).into(),
+            _ if self.keyboard.via().is_some() => responsive(|room| via::view(self, room)).into(),
             _ if self.keyboard == Keyboard::Gk64 => responsive(|room| gk64::view(self, room)).into(),
             Status::Reading => note("This takes a few seconds. Nothing is written.", MUTED),
             Status::Failed(e) => note(
@@ -788,7 +807,7 @@ impl App {
                 Kind::Option => "settings",
                 Kind::Profile => "profile number",
                 Kind::Switches => "switch types",
-                Kind::ViaKeys | Kind::ViaLights | Kind::Clock => "keys, knob and lighting",
+                Kind::ViaKeys(_) | Kind::ViaLights(_) | Kind::Clock => "keys, knob and lighting",
                 Kind::Gk64Layer | Kind::Gk64Lights => "layer",
             };
             out = out.push(
@@ -1015,8 +1034,8 @@ impl App {
 fn writing(job: &Job) -> Element<'_, Message> {
     let title = match job.kind {
         _ if job.restoring => "Putting the old settings back",
-        Kind::Keys | Kind::Fn | Kind::ViaKeys => "Applying your changes",
-        Kind::Lights | Kind::ViaLights => "Changing the lighting",
+        Kind::Keys | Kind::Fn | Kind::ViaKeys(_) => "Applying your changes",
+        Kind::Lights | Kind::ViaLights(_) => "Changing the lighting",
         Kind::Clock => "Setting the clock on the screen",
         Kind::Gk64Layer => "Storing layer 3",
         Kind::Gk64Lights => "Storing the theme on layer 3",
@@ -1462,6 +1481,12 @@ mod tests {
             let light = state.lighting.unwrap();
             let mut b = what.request();
             match b[0] {
+                0x08 if state.protocol == 9 => match b[1] {
+                    0x80 => b[2] = light.brightness,
+                    0x81 => b[2] = light.effect,
+                    0x82 => b[2] = light.speed,
+                    _ => b[2..4].copy_from_slice(&[light.hue, light.saturation]),
+                },
                 0x01 => b[2] = state.protocol as u8,
                 0x02 => (),
                 0x11 => b[1] = state.layers.len() as u8,
@@ -1491,8 +1516,15 @@ mod tests {
             *writes += 1;
             let code = u16::from_be_bytes([b[4], b[5]]);
             let light = state.lighting.as_mut().unwrap();
+            let cols = if state.protocol == 9 { 12 } else { 16 };
             match (b[0], b[2]) {
-                (0x05, row) => state.layers[usize::from(b[1])][usize::from(row) * 16 + usize::from(b[3])] = code,
+                (0x07, n) if state.protocol == 9 => match b[1] {
+                    0x80 => light.brightness = n,
+                    0x81 => light.effect = n,
+                    0x83 => (light.hue, light.saturation) = (n, b[3]),
+                    other => panic!("{other:x} must never be sent"),
+                },
+                (0x05, row) => state.layers[usize::from(b[1])][usize::from(row) * cols + usize::from(b[3])] = code,
                 (0x15, _) => state.knob.as_mut().unwrap()[usize::from(b[1])][usize::from(b[3])] = code,
                 (0x07, 1) => light.brightness = b[3],
                 (0x07, 2) => light.effect = b[3],
@@ -1510,7 +1542,7 @@ mod tests {
     }
 
     fn assign(app: &mut App, layer: usize, place: via::Place, code: u16) {
-        let action = via::offered().into_iter().find(|action| action.code == code).unwrap();
+        let action = via::offered(app.via_edits.board).into_iter().find(|action| action.code == code).unwrap();
         let _ = app.update(Message::ShowLayer(layer));
         let _ = app.update(Message::SelectPlace(place));
         edit(app, via::Edit::Assign(action));
@@ -1529,7 +1561,7 @@ mod tests {
 
     fn planned_order(app: &App) -> Order {
         let keys = app.via_edits.plan.iter().map(|(&spot, &code)| (spot, code)).collect();
-        Order::ViaKeys(gk68::live_via::Change { keys, ..Default::default() })
+        Order::ViaKeys(app.via_edits.keyboard, gk68::live_via::Change { keys, ..Default::default() })
     }
 
     #[test]
@@ -1542,7 +1574,7 @@ mod tests {
         assert!(ui(&app).find("Fn (Mac): Knob right  →  Play/pause").is_ok());
         let order = planned_order(&app);
         click(&mut app, "Apply to keyboard");
-        assert_eq!(app.job.as_ref().unwrap().kind, Kind::ViaKeys);
+        assert_eq!(app.job.as_ref().unwrap().kind, Kind::ViaKeys(Keyboard::If68));
         let mut asked = 0;
         drive_via(&mut app, &dev, order, |app| {
             asked += 1;
@@ -1621,7 +1653,7 @@ mod tests {
         assert_eq!((effect, brightness, speed, color), (Some(5), Some(90), None, Some((183, 162))));
         click(&mut app, "Apply lighting");
         let change = gk68::live_via::Change { keys: vec![], effect, brightness, speed, color };
-        drive_via(&mut app, &dev, Order::ViaLights(change), |_| panic!("no phrase for lighting"));
+        drive_via(&mut app, &dev, Order::ViaLights(Keyboard::If68, change), |_| panic!("no phrase for lighting"));
         assert!(matches!(app.outcome, Some(Ok(_))), "{:?}", app.outcome);
         let light = gk68::via::Lighting { brightness: 90, effect: 5, speed: 99, hue: 183, saturation: 162 };
         assert_eq!(dev.state(), gk68::via::State { lighting: Ok(light), ..via_state() });
@@ -1632,6 +1664,88 @@ mod tests {
         click(&mut app, "Undo last change");
         drive_via(&mut app, &dev, Order::Restore(backup), |_| panic!());
         assert_eq!(dev.state(), via_state());
+    }
+
+    /// Its stock keys that matter here. All others send A or nothing.
+    fn ut472_state() -> gk68::via::State {
+        let mut layers = vec![vec![1; 48]; 4];
+        layers[0].fill(4);
+        (layers[0][35], layers[0][40], layers[0][43]) = (0x5cd9, 0x5102, 0x5101);
+        layers[1][36] = 0x5c00;
+        let lighting = gk68::via::Lighting { brightness: 255, effect: 7, speed: 0, hue: 0, saturation: 255 };
+        gk68::via::State {
+            protocol: 9,
+            firmware: 0,
+            layers,
+            knob: Err("This keyboard has no knob".into()),
+            lighting: Ok(lighting),
+        }
+    }
+
+    #[test]
+    fn the_ut472_loses_its_bootloader_key_and_changes_its_light() {
+        let dev = FakeVia(Arc::new(Mutex::new((ut472_state(), 0))));
+        let mut app = on_if68(&FakeVia::new());
+        assign(&mut app, 0, TAB, 0x2b);
+        plug(&mut app, &[Keyboard::Ut472]);
+        // What was planned for the other keyboard must not end up here.
+        assert!(app.via_edits.plan.is_empty() && app.place.is_none());
+        let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
+        for words in ["Knob", "Set screen clock", "Windows"] {
+            assert!(ui(&app).find(words).is_err(), "{words}");
+        }
+        click(&mut app, "Right");
+        let boot = via::Place::Key((3, 0));
+        let _ = app.update(Message::SelectPlace(boot));
+        assert!(ui(&app).find("BOOTLOADER").is_ok());
+        assert!(ui(&app).find("0x5c00").is_ok());
+        assign(&mut app, 1, boot, 0xe0);
+        let order = planned_order(&app);
+        click(&mut app, "Apply to keyboard");
+        assert_eq!(app.job.as_ref().unwrap().kind, Kind::ViaKeys(Keyboard::Ut472));
+        drive_via(&mut app, &dev, order, |_| panic!("no phrase for this layer"));
+        assert!(matches!(app.outcome, Some(Ok(_))), "{:?}", app.outcome);
+        assert_eq!(dev.state().layers[1][36], 0xe0);
+        let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
+        // Undo belongs to the keyboard too.
+        let backup = app.undo[0].clone();
+        plug(&mut app, &[Keyboard::If68]);
+        let _ = app.update(Message::ViaLoaded(Ok(via_state())));
+        assert!(ui(&app).find("Undo last change").is_err());
+        plug(&mut app, &[Keyboard::Ut472]);
+        let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
+        click(&mut app, "Undo last change");
+        drive_via(&mut app, &dev, Order::Restore(backup), |_| panic!());
+        assert_eq!(dev.state().layers, ut472_state().layers);
+
+        let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
+        click(&mut app, "Lighting");
+        assert!(ui(&app).find("Brightness").is_ok() && ui(&app).find("Speed").is_err());
+        edit(&mut app, via::Edit::Effect("solid color"));
+        click(&mut app, "Purple");
+        let via::Tweaks { effect, brightness, speed, color } = app.via_edits.light.clone();
+        assert_eq!((effect, speed), (Some(1), None));
+        click(&mut app, "Apply lighting");
+        let change = gk68::live_via::Change { keys: vec![], effect, brightness, speed, color };
+        drive_via(&mut app, &dev, Order::ViaLights(Keyboard::Ut472, change), |_| panic!());
+        assert!(matches!(app.outcome, Some(Ok(_))), "{:?}", app.outcome);
+        let light = dev.state().lighting.unwrap();
+        assert_eq!((light.effect, light.hue, light.saturation), (1, 183, 162));
+    }
+
+    #[test]
+    fn an_order_for_another_via_keyboard_is_refused() {
+        let dev = on_if68(&FakeVia::new());
+        let fake = FakeVia::new();
+        let (events, stream) = unbounded();
+        let (_answer, answers) = channel();
+        let change = gk68::live_via::Change { brightness: Some(1), ..Default::default() };
+        let order = Order::ViaLights(Keyboard::Ut472, change);
+        let (link, board) = (fake.clone(), dev.via_edits.board);
+        writer::run_via(board, || Ok(link), order, |_: &str| panic!("no backup"), &events, &answers, |_| (), Duration::ZERO);
+        drop(events);
+        let last = block_on_stream(stream).last();
+        assert!(matches!(last, Some(Event::Done(Err(e))) if e.contains("other keyboard")) && fake.writes() == 0);
     }
 
     /// The screen is open already, and keeps the commands it gets.
@@ -1873,11 +1987,11 @@ mod tests {
         let dev = FakeVia::new();
         let mut app = on_if68(&dev);
         let backup = |kind, path: &str| Backup { kind, path: path.into() };
-        app.undo = vec![backup(Kind::ViaLights, "via"), backup(Kind::Keys, "gk")];
+        app.undo = vec![backup(Kind::ViaLights(Keyboard::If68), "via"), backup(Kind::Keys, "gk")];
         app.outcome = Some(Ok("test"));
         assert!(ui(&app).find("Old keys, knob and lighting saved in via").is_ok());
         click(&mut app, "Undo last change");
-        assert_eq!(app.job.as_ref().unwrap().kind, Kind::ViaLights);
+        assert_eq!(app.job.as_ref().unwrap().kind, Kind::ViaLights(Keyboard::If68));
         let _ = app.update(Message::Writer(Event::Done(Ok(()))));
         assert_eq!(app.undo, [backup(Kind::Keys, "gk")]);
         let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
@@ -2145,8 +2259,9 @@ mod tests {
 
     fn drive_via(app: &mut App, dev: &FakeVia, order: Order, at_ask: impl FnMut(&mut App)) {
         let dev = dev.clone();
+        let board = app.via_edits.board;
         drive_with(app, at_ask, move |path, events, answers, tick| {
-            writer::run_via(|| Ok(dev), order, |_: &str| Ok(path), events, answers, |_| (), tick);
+            writer::run_via(board, || Ok(dev), order, |_: &str| Ok(path), events, answers, |_| (), tick);
         });
     }
 
@@ -2671,7 +2786,7 @@ mod tests {
         };
         draw(&app, "keys");
         plug(&mut app, &[Keyboard::If68]);
-        let _ = app.update(Message::ViaLoaded(via::read().or_else(|_| Ok(via_state()))));
+        let _ = app.update(Message::ViaLoaded(via::read(&gk68::if68::IF68).or_else(|_| Ok(via_state()))));
         for (n, name) in ["if68", "if68-mac", "if68-fn"].iter().enumerate() {
             let _ = app.update(Message::ShowLayer(n));
             let _ = app.update(Message::SelectPlace(via::Place::Key((1, 5))));
@@ -2685,6 +2800,18 @@ mod tests {
         edit(&mut app, via::Edit::Effect("breathing"));
         edit(&mut app, via::Edit::ShowLighting);
         draw(&app, "if68-light");
+        plug(&mut app, &[Keyboard::Ut472]);
+        let _ = app.update(Message::ViaLoaded(via::read(&gk68::ut472::UT472).or_else(|_| Ok(ut472_state()))));
+        draw(&app, "ut472");
+        let _ = app.update(Message::ShowLayer(1));
+        let _ = app.update(Message::SelectPlace(via::Place::Key((3, 0))));
+        draw(&app, "ut472-right");
+        for (n, name) in [(2, "ut472-left"), (3, "ut472-tab")] {
+            let _ = app.update(Message::ShowLayer(n));
+            draw(&app, name);
+        }
+        edit(&mut app, via::Edit::ShowLighting);
+        draw(&app, "ut472-light");
         plug(&mut app, &[Keyboard::Gk64]);
         let _ = app.update(gk64_state(None));
         draw(&app, "gk64");

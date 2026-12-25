@@ -114,6 +114,23 @@ pub fn short(label: &str) -> String {
         "6-key/NKRO" => "NKRO".into(),
         "Cycle color" => "Color".into(),
         "2.4 GHz" => "2.4G".into(),
+        "BOOTLOADER" => "Boot".into(),
+        "Calculator" => "Calc".into(),
+        "Computer" => "PC".into(),
+        _ if let Some(key) = label.strip_prefix("Shift+") => {
+            // As on a US layout, like all names here.
+            const PLAIN: &str = "1234567890-=[];,./";
+            const SHIFTED: &str = "!@#$%^&*()_+{}:<>?";
+            match key {
+                "Grave" => "~".into(),
+                "Backslash" => "|".into(),
+                "Quote" => "\"".into(),
+                _ => {
+                    let at = PLAIN.chars().position(|c| key == c.to_string());
+                    at.and_then(|n| SHIFTED.chars().nth(n)).map_or_else(|| label.into(), String::from)
+                }
+            }
+        }
         _ if label.starts_with("Bluetooth ") => label.replace("Bluetooth ", "BT"),
         _ if label.starts_with("Hold layer ") => "Fn".into(),
         _ if label.starts_with("Go to layer ") => label.replace("Go to layer", "Layer"),
@@ -126,6 +143,13 @@ pub fn short(label: &str) -> String {
 mod tests {
     use super::*;
     use gk68::keymap::is_target;
+
+    #[test]
+    fn shifted_keys_show_their_symbol() {
+        for (label, want) in [("Shift+1", "!"), ("Shift+/", "?"), ("Shift+0", ")"), ("Shift+Grave", "~"), ("Shift+A", "Shift+A")] {
+            assert_eq!(short(label), want);
+        }
+    }
 
     #[test]
     fn every_real_key_appears_once() {

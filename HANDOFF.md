@@ -45,8 +45,11 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   apart, and does not notice changes by other software. Next: the 40% and the Keychron over VIA.
 - Keyhive UT47.2 (a103:0472, QMK/VIA, src/ut472.rs): `ut472-read` works live since 2026-12-25.
   VIA 9, stock keys. Its special keys are numbered as in QMK 0.13 to 0.17 with VIA_ENABLE, see
-  `modern` in src/via.rs. live_via refuses to write to it (Board::old). Next: write keys and
-  rgblight with the old numbers, then the window. Right layer key + left Ctrl is its bootloader.
+  `modern` in src/via.rs. The owner ran `ut472-test --write` three times on 2026-12-25: the
+  light changed, and all backups and a read afterwards are the same. The window shows and changes
+  it too (Keyboard::Ut472, gui/src/via.rs serves both VIA keyboards).
+  The owner used it live that day: a read shows L Ctrl where the bootloader key was, and new
+  lighting. Not confirmed: that the lighting survives a replug. Right layer key + left Ctrl is its bootloader.
 
 ## Ideas from the owner, 2026-12-25
 One service for every board that has something to show: the IF68 page as now, live

@@ -2,11 +2,10 @@
 //! undoes them, started by `App::write` like every other change.
 use crate::lighting::SWATCHES;
 use crate::writer::Order;
-use crate::{App, ERROR, MUTED, Message, ORCHID, PANEL, PURPLE, EDGE, TEXT};
+use crate::{App, ERROR, Keyboard, MUTED, Message, ORCHID, PANEL, PURPLE, EDGE, TEXT};
 use crate::{board, card, chip_button, face, heading, hint, keyboard, note, plain, primary, swatch};
-use gk68::if68::IF68;
 use gk68::live_via::{Change, Spot, choices};
-use gk68::via::{self, Board, Lighting, State, keycode};
+use gk68::via::{self, Board, Lighting, State};
 use iced::widget::{button, column, combo_box, pick_list, row, scrollable, slider, space, text};
 use iced::{Center, Color, Element, Fill, Size, border};
 use std::collections::BTreeMap;
@@ -42,9 +41,9 @@ impl std::fmt::Display for Action {
     }
 }
 
-pub fn offered() -> Vec<Action> {
-    let codes = choices(&IF68);
-    let names: Vec<_> = codes.iter().map(|&code| name(code)).collect();
+pub fn offered(board: &Board) -> Vec<Action> {
+    let codes = choices(board);
+    let names: Vec<_> = codes.iter().map(|&code| board.name(code)).collect();
     let twice = |name: &String| names.iter().filter(|other| *other == name).count() > 1;
     let action = |(&code, name): (&u16, &String)| {
         let name = if twice(name) { format!("{name} (0x{code:04x})") } else { name.clone() };
@@ -75,8 +74,10 @@ impl Tweaks {
     }
 }
 
-/// What was picked but not applied.
+/// What was picked but not applied, for one keyboard.
 pub struct Edits {
+    pub keyboard: Keyboard,
+    pub board: &'static Board,
     pub plan: BTreeMap<Spot, u16>,
     pub light: Tweaks,
     /// The Lighting tab is open instead of a layer.
@@ -85,18 +86,20 @@ pub struct Edits {
 }
 
 impl Edits {
-    pub fn new() -> Self {
+    pub fn new(keyboard: Keyboard, board: &'static Board) -> Self {
         Self {
+            keyboard,
+            board,
             plan: BTreeMap::new(),
             light: Tweaks::default(),
             lighting: false,
-            actions: combo_box::State::new(offered()),
+            actions: combo_box::State::new(offered(board)),
         }
     }
 
     /// Forgets planned keys the board already has, or does not have a place for.
     pub fn drop_done(&mut self, state: &State) {
-        self.plan.retain(|&spot, code| held(state, spot).is_some_and(|now| now != *code));
+        self.plan.retain(|&spot, code| held(self.board, state, spot).is_some_and(|now| now != *code));
     }
 }
 
@@ -121,11 +124,12 @@ pub fn update(app: &mut App, edit: Edit) -> Option<Order> {
     let Status::Ready(state) = &app.via else {
         return None;
     };
-    let Edits { plan, light, lighting, .. } = &mut app.via_edits;
+    let Edits { keyboard, board, plan, light, lighting, .. } = &mut app.via_edits;
+    let (keyboard, board) = (*keyboard, *board);
     match edit {
         Edit::Assign(Action { code, .. }) => {
             let spot = app.place?.on(app.layer.min(state.layers.len() - 1));
-            let now = held(state, spot).filter(|_| !locked(spot))?;
+            let now = held(board, state, spot).filter(|_| !locked(board, spot))?;
             if now == code {
                 plan.remove(&spot);
             } else {
@@ -136,17 +140,18 @@ pub fn update(app: &mut App, edit: Edit) -> Option<Order> {
         Edit::Clear => plan.clear(),
         Edit::Apply if !plan.is_empty() => {
             let keys = plan.iter().map(|(&spot, &code)| (spot, code)).collect();
-            return Some(Order::ViaKeys(Change { keys, ..Change::default() }));
+            return Some(Order::ViaKeys(keyboard, Change { keys, ..Change::default() }));
         }
         Edit::Apply => {}
         Edit::ShowLighting => *lighting = true,
         Edit::Effect(name) => {
-            light.effect = IF68.effects.iter().position(|&effect| effect == name).map(|n| n as u8);
+            light.effect = board.effects.iter().position(|&effect| effect == name).map(|n| n as u8);
         }
         Edit::Brightness(n) => light.brightness = Some(n),
         Edit::Speed(n) => light.speed = Some(n),
         Edit::Color(hue, saturation) => light.color = Some((hue, saturation)),
-        Edit::SetClock => return Some(Order::Clock),
+        Edit::SetClock if keyboard == Keyboard::If68 => return Some(Order::Clock),
+        Edit::SetClock => {}
         Edit::ResetLight => *light = Tweaks::default(),
         Edit::ApplyLight => {
             let now = state.lighting.as_ref().ok()?;
@@ -154,17 +159,17 @@ pub fn update(app: &mut App, edit: Edit) -> Option<Order> {
                 return None;
             }
             let Tweaks { effect, brightness, speed, color } = light.clone();
-            return Some(Order::ViaLights(Change { keys: vec![], effect, brightness, speed, color }));
+            return Some(Order::ViaLights(keyboard, Change { keys: vec![], effect, brightness, speed, color }));
         }
     }
     None
 }
 
 /// What a key or the knob does now. None if it is not there or not known.
-fn held(state: &State, spot: Spot) -> Option<u16> {
+fn held(board: &Board, state: &State, spot: Spot) -> Option<u16> {
     match spot {
         Spot::Key { layer, row, col } => {
-            state.layers.get(usize::from(layer))?.get(index(&IF68, (row, col))).copied()
+            state.layers.get(usize::from(layer))?.get(index(board, (row, col))).copied()
         }
         Spot::Knob { layer, clockwise } => {
             Some(state.knob.as_ref().ok()?.get(usize::from(layer))?[usize::from(clockwise)])
@@ -172,31 +177,27 @@ fn held(state: &State, spot: Spot) -> Option<u16> {
     }
 }
 
-fn locked(spot: Spot) -> bool {
-    matches!(spot, Spot::Key { row, col, .. } if IF68.locked.contains(&(row, col)))
+fn locked(board: &Board, spot: Spot) -> bool {
+    matches!(spot, Spot::Key { row, col, .. } if board.locked.contains(&(row, col)))
 }
 
-fn name(code: u16) -> String {
-    keycode(code, IF68.custom)
-}
-
-fn layer_name(n: usize) -> String {
-    IF68.layers.get(n).map_or_else(|| format!("Layer {n}"), |name| (*name).into())
+fn layer_name(board: &Board, n: usize) -> String {
+    board.layers.get(n).map_or_else(|| format!("Layer {n}"), |name| (*name).into())
 }
 
 /// A key goes by what it sends now. One that sends nothing goes by its place.
-fn spot_name(state: &State, spot: Spot) -> String {
+fn spot_name(board: &Board, state: &State, spot: Spot) -> String {
     let (layer, what) = match spot {
-        Spot::Key { layer, row, col } if Some((row, col)) == IF68.knob => (layer, "Knob press".into()),
+        Spot::Key { layer, row, col } if Some((row, col)) == board.knob => (layer, "Knob press".into()),
         Spot::Key { layer, row, col } => {
             let codes = [Some(spot), Some(Spot::Key { layer: 0, row, col })];
-            let code = codes.into_iter().flatten().filter_map(|s| held(state, s)).find(|&code| code > 1);
-            (layer, code.map_or_else(|| format!("Row {row}, column {col}"), name))
+            let code = codes.into_iter().flatten().filter_map(|s| held(board, state, s)).find(|&code| code > 1);
+            (layer, code.map_or_else(|| format!("Row {row}, column {col}"), |code| board.name(code)))
         }
         Spot::Knob { layer, clockwise: false } => (layer, "Knob left".into()),
         Spot::Knob { layer, clockwise: true } => (layer, "Knob right".into()),
     };
-    format!("{}: {what}", layer_name(layer.into()))
+    format!("{}: {what}", layer_name(board, layer.into()))
 }
 
 /// Hue and saturation as QMK counts them, both 0 to 255.
@@ -234,8 +235,8 @@ pub enum Status {
     Failed(String),
 }
 
-pub fn read() -> Result<State, String> {
-    let read = || via::read(&mut via::Device::open(&IF68)?, &IF68);
+pub fn read(board: &Board) -> Result<State, String> {
+    let read = || via::read(&mut via::Device::open(board)?, board);
     read().map_err(|e: std::io::Error| e.to_string())
 }
 
@@ -250,13 +251,14 @@ pub fn view(app: &App, room: Size) -> Element<'_, Message> {
         }
         Status::Ready(state) => state,
     };
+    let Edits { keyboard, board, .. } = app.via_edits;
     let layer = app.layer.min(state.layers.len() - 1);
     let lit = app.via_edits.lighting;
     let tabs = (0..state.layers.len())
-        .map(|n| chip_button(layer_name(n), n == layer && !lit, Message::ShowLayer(n)))
+        .map(|n| chip_button(layer_name(board, n), n == layer && !lit, Message::ShowLayer(n)))
         .chain([chip_button("Lighting", lit, Message::Via(Edit::ShowLighting))]);
-    let clock = plain("Set screen clock", Some(Message::Via(Edit::SetClock)));
-    let tabs = row![row(tabs).spacing(8), space::horizontal(), clock].align_y(Center);
+    let clock = (keyboard == Keyboard::If68).then(|| plain("Set screen clock", Some(Message::Via(Edit::SetClock))));
+    let tabs = row![row(tabs).spacing(8), space::horizontal()].push(clock).align_y(Center);
     if lit {
         return scrollable(column![tabs, lighting(app, state)].spacing(14).padding(iced::Padding::ZERO.right(board::SCROLLBAR))).into();
     }
@@ -265,7 +267,7 @@ pub fn view(app: &App, room: Size) -> Element<'_, Message> {
         tabs,
         keys(app, state, layer, room),
         legend,
-        row![column![key(app, state, layer), knob(app, state, layer)].spacing(16), plan(app, state)].spacing(16),
+        row![column![key(app, state, layer)].push(board.knob.map(|_| knob(app, state, layer))).spacing(16), plan(app, state)].spacing(16),
     ]
     .spacing(14);
     scrollable(page.padding(iced::Padding::ZERO.right(board::SCROLLBAR))).into()
@@ -276,22 +278,29 @@ fn index(board: &Board, (row, col): (u8, u8)) -> usize {
 }
 
 fn keys<'a>(app: &App, state: &State, layer: usize, room: Size) -> Element<'a, Message> {
+    let board = app.via_edits.board;
     let width = |line: &&[(u8, u8)]| {
-        let keys = line.iter().map(|&at| IF68.shape(at));
+        let keys = line.iter().map(|&at| board.shape(at));
         keys.map(|(width, before)| width + before).sum::<f32>() * (board::KEY + board::GAP) - board::GAP
     };
-    let longest = IF68.keys.iter().map(width).fold(0.0, f32::max);
-    let scale = board::scale(room, longest, IF68.keys.len());
+    let longest = board.keys.iter().map(width).fold(0.0, f32::max);
+    let scale = board::scale(room, longest, board.keys.len());
     let unit = (board::KEY + board::GAP) * scale;
     let gap = board::GAP * scale;
-    let lines = IF68.keys.iter().map(|line| {
+    let lines = board.keys.iter().map(|line| {
         let mut out = row![];
         for &at in *line {
-            let (width, before) = IF68.shape(at);
+            let (width, before) = board.shape(at);
             let spot = Place::Key(at).on(layer);
             let planned = app.via_edits.plan.get(&spot).copied();
-            let code = planned.unwrap_or(state.layers[layer][index(&IF68, at)]);
-            let ink = if code <= 1 || locked(spot) { MUTED } else { TEXT };
+            let code = planned.unwrap_or(state.layers[layer][index(board, at)]);
+            let ink = if code == board.reset {
+                ERROR
+            } else if code <= 1 || locked(board, spot) {
+                MUTED
+            } else {
+                TEXT
+            };
             let edge = if app.place == Some(Place::Key(at)) {
                 (PURPLE, 2.5)
             } else if planned.is_some() {
@@ -299,8 +308,8 @@ fn keys<'a>(app: &App, state: &State, layer: usize, room: Size) -> Element<'a, M
             } else {
                 (EDGE, 1.0)
             };
-            let round = Some(at) == IF68.knob;
-            let label = board::short(&name(code));
+            let round = Some(at) == board.knob;
+            let label = board::short(&board.name(code));
             let cap = button(text(label).size(board::letters(scale)).color(ink).center().width(Fill).height(Fill))
                 .padding(1)
                 .width(width * unit - gap)
@@ -327,23 +336,37 @@ fn line<'a>(name: &'a str, value: String) -> Element<'a, Message> {
 }
 
 fn key<'a>(app: &'a App, state: &State, layer: usize) -> Element<'a, Message> {
-    let nothing = || card(column![heading("Key"), hint("Click a key or a knob direction to see or change it.")]);
+    let board = app.via_edits.board;
+    let what = if board.knob.is_some() {
+        "Click a key or a knob direction to see or change it."
+    } else {
+        "Click a key to see or change it."
+    };
+    let nothing = || card(column![heading("Key"), hint(what)]);
     let Some(spot) = app.place.map(|place| place.on(layer)) else {
         return nothing();
     };
-    let Some(now) = held(state, spot) else {
+    let Some(now) = held(board, state, spot) else {
         return nothing();
     };
-    let out = column![
-        heading(spot_name(state, spot)),
-        line("Now", name(now)),
+    let mut out = column![
+        heading(spot_name(board, state, spot)),
+        line("Now", board.name(now)),
         line("Code", format!("0x{now:04x}")),
     ];
-    if locked(spot) {
+    if now == board.reset {
+        let what = if board.old {
+            "Starts flashing mode, which stops the keyboard until you replug it. Better to put something else here."
+        } else {
+            "Resets the keyboard. Better to put something else here."
+        };
+        out = out.push(text(what).size(13).color(ERROR));
+    }
+    if locked(board, spot) {
         return card(out.push(hint("Protected, so you can always fix the keyboard.")));
     }
     let code = app.via_edits.plan.get(&spot).copied().unwrap_or(now);
-    let current = Action { code, name: name(code) };
+    let current = Action { code, name: board.name(code) };
     let assign = |action| Message::Via(Edit::Assign(action));
     card(out.push(
         combo_box(&app.via_edits.actions, "Search for an action", Some(&current), assign)
@@ -353,13 +376,14 @@ fn key<'a>(app: &'a App, state: &State, layer: usize) -> Element<'a, Message> {
 }
 
 fn knob<'a>(app: &App, state: &State, layer: usize) -> Element<'a, Message> {
+    let board = app.via_edits.board;
     let turn = |label, place: Place| {
         let spot = place.on(layer);
         let planned = app.via_edits.plan.get(&spot).copied();
         let ink = if planned.is_some() { ORCHID } else { TEXT };
         let on = app.place == Some(place);
-        planned.or(held(state, spot)).map(|code| {
-            button(row![text(label).size(14).color(MUTED).width(60), text(name(code)).size(14).color(ink)])
+        planned.or(held(board, state, spot)).map(|code| {
+            button(row![text(label).size(14).color(MUTED).width(60), text(board.name(code)).size(14).color(ink)])
                 .padding([6, 12])
                 .width(Fill)
                 .style(move |_, _| face(PANEL, if on { PURPLE } else { EDGE }, if on { 2.5 } else { 1.0 }, ink))
@@ -370,7 +394,7 @@ fn knob<'a>(app: &App, state: &State, layer: usize) -> Element<'a, Message> {
     card(
         column![heading("Knob")]
             .push(turn("Left", Place::Turn { clockwise: false }))
-            .push(IF68.knob.map(|at| turn("Press", Place::Key(at))))
+            .push(board.knob.map(|at| turn("Press", Place::Key(at))))
             .push(turn("Right", Place::Turn { clockwise: true }))
             .push(error),
     )
@@ -379,12 +403,12 @@ fn knob<'a>(app: &App, state: &State, layer: usize) -> Element<'a, Message> {
 /// Planned keys of all layers, applied together.
 fn plan<'a>(app: &App, state: &State) -> Element<'a, Message> {
     let mut out = column![heading("Planned changes")];
-    let plan = &app.via_edits.plan;
+    let Edits { board, plan, .. } = &app.via_edits;
     if plan.is_empty() {
         return card(out.push(hint("None yet. Click a key and pick an action.")));
     }
     for (&spot, &code) in plan {
-        let label = format!("{}  →  {}", spot_name(state, spot), name(code));
+        let label = format!("{}  →  {}", spot_name(board, state, spot), board.name(code));
         out = out.push(
             row![
                 text(label).size(14).width(Fill),
@@ -393,7 +417,7 @@ fn plan<'a>(app: &App, state: &State) -> Element<'a, Message> {
             .align_y(Center),
         );
     }
-    let types = |spot: &Spot| matches!(spot, Spot::Key { layer, .. } if *layer < IF68.typing_layers);
+    let types = |spot: &Spot| matches!(spot, Spot::Key { layer, .. } if *layer < board.typing_layers);
     out = out.push(hint(if plan.keys().any(types) {
         "Apply saves the old settings, writes, checks everything, then asks you to type a phrase. \
          Without it, the old keys come back. The phrase only tries the layer you are typing on."
@@ -426,6 +450,7 @@ fn lighting<'a>(app: &App, state: &State) -> Element<'a, Message> {
         Ok(now) => now,
         Err(e) => return card(column![heading("Lighting"), text(e.clone()).size(13).color(ERROR)]),
     };
+    let board = app.via_edits.board;
     let new = app.via_edits.light.over(now);
     let action: Element<_> = if new == *now {
         hint("This is what the board shows now.")
@@ -437,9 +462,9 @@ fn lighting<'a>(app: &App, state: &State) -> Element<'a, Message> {
         .spacing(8)
         .into()
     };
-    let named = |n: u8| IF68.effects.get(usize::from(n)).copied();
+    let named = |n: u8| board.effects.get(usize::from(n)).copied();
     let effect = named(new.effect);
-    let effects = pick_list(IF68.effects, effect, |name| Message::Via(Edit::Effect(name)))
+    let effects = pick_list(board.effects, effect, |name| Message::Via(Edit::Effect(name)))
         .placeholder("unknown")
         .text_size(14)
         .width(300);
@@ -457,8 +482,9 @@ fn lighting<'a>(app: &App, state: &State) -> Element<'a, Message> {
         row![text("Now").size(14).color(MUTED).width(90), text(named(now.effect).unwrap_or("unknown")).size(14)].spacing(10),
         row![text("Effect").size(14).color(MUTED).width(90), effects].spacing(10).align_y(Center),
         level("Brightness", new.brightness, Edit::Brightness),
-        level("Speed", new.speed, Edit::Speed),
     ]
+    // Old ones cannot store it.
+    .push((!board.old).then(|| level("Speed", new.speed, Edit::Speed)))
     .spacing(10);
     let right = column![
         level("Hue", hue, move |n| Edit::Color(n, saturation)),
@@ -481,12 +507,14 @@ mod tests {
 
     #[test]
     fn every_offered_action_has_its_own_name() {
-        let actions = offered();
-        let mut names: Vec<_> = actions.iter().map(|action| action.name.clone()).collect();
-        names.sort();
-        names.dedup();
-        assert_eq!(names.len(), actions.len());
-        assert!(names.contains(&"A".into()) && names.contains(&"Light on/off (0x7820)".into()));
+        for (board, some) in [(&gk68::if68::IF68, "Light on/off (0x7820)"), (&gk68::ut472::UT472, "Mouse left")] {
+            let actions = offered(board);
+            let mut names: Vec<_> = actions.iter().map(|action| action.name.clone()).collect();
+            names.sort();
+            names.dedup();
+            assert_eq!(names.len(), actions.len());
+            assert!(names.contains(&"A".into()) && names.contains(&some.into()));
+        }
     }
 
     #[test]

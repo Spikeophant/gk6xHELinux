@@ -40,9 +40,9 @@ pub enum Kind {
     Switches,
     Option,
     Profile,
-    /// Keys and the knob of the IF68. Its backups always hold everything.
-    ViaKeys,
-    ViaLights,
+    /// Keys and the knob of a VIA keyboard. Its backups always hold everything.
+    ViaKeys(Keyboard),
+    ViaLights(Keyboard),
     /// The clock on the screen of the IF68. Has a backup only if it went wrong.
     Clock,
     /// Keys, Fn combos and macros of layer 3 of the GK64. Has a backup only if this
@@ -55,7 +55,8 @@ pub enum Kind {
 impl Kind {
     pub fn keyboard(self) -> Keyboard {
         match self {
-            Kind::ViaKeys | Kind::ViaLights | Kind::Clock => Keyboard::If68,
+            Kind::ViaKeys(keyboard) | Kind::ViaLights(keyboard) => keyboard,
+            Kind::Clock => Keyboard::If68,
             Kind::Gk64Layer | Kind::Gk64Lights => Keyboard::Gk64,
             _ => Keyboard::Gk68,
         }
@@ -89,9 +90,9 @@ pub enum Order {
     Option(Change),
     /// Switch to this one, 0 to 3.
     Profile(u8),
-    /// For the IF68.
-    ViaKeys(live_via::Change),
-    ViaLights(live_via::Change),
+    /// For a VIA keyboard.
+    ViaKeys(Keyboard, live_via::Change),
+    ViaLights(Keyboard, live_via::Change),
     /// Set the screen to the time of this computer.
     Clock,
     Gk64Layer(Layer),
@@ -111,8 +112,8 @@ impl Order {
             Order::Switches(_) => Kind::Switches,
             Order::Option(_) => Kind::Option,
             Order::Profile(_) => Kind::Profile,
-            Order::ViaKeys(_) => Kind::ViaKeys,
-            Order::ViaLights(_) => Kind::ViaLights,
+            Order::ViaKeys(keyboard, _) => Kind::ViaKeys(*keyboard),
+            Order::ViaLights(keyboard, _) => Kind::ViaLights(*keyboard),
             Order::Clock => Kind::Clock,
             Order::Gk64Layer(_) => Kind::Gk64Layer,
             Order::Gk64Lights(_) => Kind::Gk64Lights,
@@ -198,8 +199,9 @@ pub fn run<P: Port>(
     let _ = events.unbounded_send(Event::Done(result.map_err(|e| e.to_string())));
 }
 
-/// The same for the IF68. The window reads it again afterwards by itself.
+/// The same for a VIA keyboard. The window reads it again afterwards by itself.
 pub fn run_via<L: via::Link>(
+    board: &via::Board,
     open: impl FnOnce() -> Result<L>,
     order: Order,
     path: impl FnOnce(&str) -> Result<String>,
@@ -209,8 +211,9 @@ pub fn run_via<L: via::Link>(
     tick: Duration,
 ) {
     let out = &mut LineWriter::new(Lines(events.clone()));
+    let kind = order.kind();
     let keep = |v: &_| {
-        let path = path("if68")?;
+        let path = path(if kind.keyboard() == Keyboard::Ut472 { "ut472" } else { "if68" })?;
         save(&path, v)?;
         let _ = events.unbounded_send(Event::Saved(path));
         Ok(())
@@ -219,13 +222,16 @@ pub fn run_via<L: via::Link>(
         let _ = events.unbounded_send(Event::Ask(phrase));
         Ok(wait(events, answers, tick))
     };
+    // The order names its keyboard, so it can only go there.
+    let right = kind.keyboard().via().is_some_and(|own| own.usb.name == board.usb.name);
+    let open = || if right { open() } else { Err(wrong_keyboard()) };
     let result = open().and_then(|mut dev| match order {
-        Order::ViaKeys(change) | Order::ViaLights(change) => {
-            live_via::set(&mut dev, &IF68, &change, keep, confirm, pause, out)
+        Order::ViaKeys(_, change) | Order::ViaLights(_, change) => {
+            live_via::set(&mut dev, board, &change, keep, confirm, pause, out)
         }
-        Order::Restore(Backup { kind, path }) if kind.keyboard() == Keyboard::If68 => {
+        Order::Restore(Backup { path, .. }) => {
             let file = serde_json::from_slice(&std::fs::read(path)?)?;
-            live_via::restore(&mut dev, &IF68, &file, pause, out)
+            live_via::restore(&mut dev, board, &file, pause, out)
         }
         _ => Err(wrong_keyboard()),
     });
@@ -335,7 +341,7 @@ fn carry_out(
         Order::Profile(n) => {
             profile_set(dev, n, |v| keep("profile", v), confirm, pause, out)
         }
-        Order::ViaKeys(_) | Order::ViaLights(_) | Order::Clock | Order::Gk64Layer(_) | Order::Gk64Lights(_) => Err(wrong_keyboard()),
+        Order::ViaKeys(..) | Order::ViaLights(..) | Order::Clock | Order::Gk64Layer(_) | Order::Gk64Lights(_) => Err(wrong_keyboard()),
         Order::Restore(Backup { kind, path }) => {
             let file = serde_json::from_slice(&std::fs::read(path)?)?;
             match kind {
@@ -347,7 +353,7 @@ fn carry_out(
                 Kind::Option => option_restore(dev, &file, pause, out),
                 Kind::Profile => profile_restore(dev, &file, confirm, pause, out),
                 Kind::Switches => switches_restore(dev, &file, || confirm(PHRASE), pause, out),
-                Kind::ViaKeys | Kind::ViaLights | Kind::Clock | Kind::Gk64Layer | Kind::Gk64Lights => Err(wrong_keyboard()),
+                Kind::ViaKeys(_) | Kind::ViaLights(_) | Kind::Clock | Kind::Gk64Layer | Kind::Gk64Lights => Err(wrong_keyboard()),
             }
         }
     }
@@ -370,9 +376,10 @@ pub fn start(order: Order, answers: Receiver<bool>) -> impl Stream<Item = Event>
                 let open = || Device::open(&discover()?);
                 run(open, order, path, &events, &answers, pause, tick);
             }
-            Keyboard::If68 => {
-                let open = || via::Device::open(&IF68);
-                run_via(open, order, path, &events, &answers, pause, tick);
+            keyboard @ (Keyboard::If68 | Keyboard::Ut472) => {
+                let board = keyboard.via().expect("a VIA keyboard");
+                let open = || via::Device::open(board);
+                run_via(board, open, order, path, &events, &answers, pause, tick);
             }
             Keyboard::Gk64 => match Memory::here() {
                 Ok(memory) => {
