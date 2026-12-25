@@ -10,6 +10,7 @@ use gk68::live_theme::{theme_restore, theme_set};
 use gk68::rgb::{self, Lights, Paint};
 use gk68::theme::{Picture, show_args};
 use gk68::if68::IF68;
+use gk68::semitek::{self, layer::{Layer, Memory}, remap};
 use gk68::screen::{self, Moment};
 use gk68::{live_via, via};
 use gk68::{Device, Result, backup_path, discover, save};
@@ -44,12 +45,18 @@ pub enum Kind {
     ViaLights,
     /// The clock on the screen of the IF68. Has a backup only if it went wrong.
     Clock,
+    /// Keys, Fn combos and macros of layer 3 of the GK64. Has a backup only if this
+    /// computer knew what was there.
+    Gk64Layer,
+    /// Never has a backup.
+    Gk64Lights,
 }
 
 impl Kind {
     pub fn keyboard(self) -> Keyboard {
         match self {
             Kind::ViaKeys | Kind::ViaLights | Kind::Clock => Keyboard::If68,
+            Kind::Gk64Layer | Kind::Gk64Lights => Keyboard::Gk64,
             _ => Keyboard::Gk68,
         }
     }
@@ -87,6 +94,8 @@ pub enum Order {
     ViaLights(live_via::Change),
     /// Set the screen to the time of this computer.
     Clock,
+    Gk64Layer(Layer),
+    Gk64Lights(Box<semitek::light::Picture>),
     Restore(Backup),
 }
 
@@ -105,6 +114,8 @@ impl Order {
             Order::ViaKeys(_) => Kind::ViaKeys,
             Order::ViaLights(_) => Kind::ViaLights,
             Order::Clock => Kind::Clock,
+            Order::Gk64Layer(_) => Kind::Gk64Layer,
+            Order::Gk64Lights(_) => Kind::Gk64Lights,
             Order::Restore(backup) => backup.kind,
         }
     }
@@ -241,6 +252,43 @@ pub fn run_clock<P: screen::Port, L: screen::Panel>(
     let _ = events.unbounded_send(Event::Done(result.map_err(|e| e.to_string())));
 }
 
+/// The same for the GK64, whose layer 3 cannot be read, only remembered.
+#[allow(clippy::too_many_arguments)]
+pub fn run_gk64<P: semitek::light::Port>(
+    open: impl FnOnce() -> Result<P>,
+    memory: &Memory,
+    order: Order,
+    path: impl FnOnce(&str) -> Result<String>,
+    events: &UnboundedSender<Event>,
+    answers: &Receiver<bool>,
+    pause: impl Fn(Duration),
+    tick: Duration,
+) {
+    let out = &mut LineWriter::new(Lines(events.clone()));
+    let confirm = |phrase: &'static str| {
+        let _ = events.unbounded_send(Event::Ask(phrase));
+        Ok(wait(events, answers, tick))
+    };
+    let result = open().and_then(|mut dev| match order {
+        Order::Gk64Layer(layer) => {
+            let change = remap::Change::of(&layer)?;
+            if let Some(old) = memory.layer() {
+                let path = path("gk64")?;
+                save(&path, &old.json())?;
+                let _ = events.unbounded_send(Event::Saved(path));
+            }
+            remap::save(&mut dev, &change, memory, confirm, pause, out)
+        }
+        Order::Restore(Backup { kind: Kind::Gk64Layer, path }) => {
+            let change = remap::Change::layer(&serde_json::from_slice(&std::fs::read(path)?)?)?;
+            remap::save(&mut dev, &change, memory, confirm, pause, out)
+        }
+        Order::Gk64Lights(picture) => semitek::saved::save(&mut dev, &picture, pause, out),
+        _ => Err(wrong_keyboard()),
+    });
+    let _ = events.unbounded_send(Event::Done(result.map_err(|e| e.to_string())));
+}
+
 fn wrong_keyboard() -> Error {
     Error::other("This change is for the other keyboard. Nothing was written")
 }
@@ -287,7 +335,7 @@ fn carry_out(
         Order::Profile(n) => {
             profile_set(dev, n, |v| keep("profile", v), confirm, pause, out)
         }
-        Order::ViaKeys(_) | Order::ViaLights(_) | Order::Clock => Err(wrong_keyboard()),
+        Order::ViaKeys(_) | Order::ViaLights(_) | Order::Clock | Order::Gk64Layer(_) | Order::Gk64Lights(_) => Err(wrong_keyboard()),
         Order::Restore(Backup { kind, path }) => {
             let file = serde_json::from_slice(&std::fs::read(path)?)?;
             match kind {
@@ -299,7 +347,7 @@ fn carry_out(
                 Kind::Option => option_restore(dev, &file, pause, out),
                 Kind::Profile => profile_restore(dev, &file, confirm, pause, out),
                 Kind::Switches => switches_restore(dev, &file, || confirm(PHRASE), pause, out),
-                Kind::ViaKeys | Kind::ViaLights | Kind::Clock => Err(wrong_keyboard()),
+                Kind::ViaKeys | Kind::ViaLights | Kind::Clock | Kind::Gk64Layer | Kind::Gk64Lights => Err(wrong_keyboard()),
             }
         }
     }
@@ -326,6 +374,12 @@ pub fn start(order: Order, answers: Receiver<bool>) -> impl Stream<Item = Event>
                 let open = || via::Device::open(&IF68);
                 run_via(open, order, path, &events, &answers, pause, tick);
             }
+            Keyboard::Gk64 => match Memory::here() {
+                Ok(memory) => {
+                    run_gk64(semitek::Device::open, &memory, order, path, &events, &answers, pause, tick);
+                }
+                Err(e) => _ = events.unbounded_send(Event::Done(Err(e.to_string()))),
+            },
         }
     });
     *WORKER.lock().unwrap() = Some(worker);

@@ -3,6 +3,7 @@
 //! replaces a whole table: keys not named get their built-in function. The format
 //! is from GK6X (MIT) and the firmware in wgwoods' notes, see PROTOCOL.md.
 use super::keys::numbered;
+use super::layer::{Does, Keys, Layer, Memory};
 use super::light::{Port, Write, finish, known};
 use super::macros::{self, Press};
 use crate::layout::BASE;
@@ -59,6 +60,16 @@ pub struct Change {
     tables: Vec<(Map, Vec<u8>)>,
     macros: Vec<Vec<Press>>,
     phrase: &'static str,
+    /// The same by name, to remember it.
+    layer: Layer,
+}
+
+pub(super) fn storable(action: u32) -> bool {
+    stored(action).is_ok()
+}
+
+pub(super) fn changes_layer(slot: usize) -> bool {
+    LAYER_KEYS.contains(&BASE[slot])
 }
 
 /// Our action as this keyboard stores it.
@@ -76,7 +87,7 @@ fn stored(action: u32) -> Result<u32> {
 fn table(map: Map, changes: &[(usize, u32)]) -> Result<Vec<u8>> {
     let mut table = [BUILT_IN; KEYS];
     for &(slot, value) in changes {
-        if map == Map::Fn && LAYER_KEYS.contains(&BASE[slot]) {
+        if map == Map::Fn && changes_layer(slot) {
             return Err(Error::other("Fn with Q, W, E or R changes the layer and is protected"));
         }
         let (number, _) = numbered()
@@ -101,49 +112,38 @@ impl Change {
     pub fn keys(fn_map: bool, args: &[String]) -> Result<Self> {
         let map = if fn_map { Map::Fn } else { Map::Plain };
         let mut changes = keymap::parse_changes(args)?;
+        let named: Keys = changes.iter().map(|&(slot, action)| (slot, Does::Action(action))).collect();
+        let layer = if fn_map {
+            Layer { combos: named, ..Default::default() }
+        } else {
+            Layer { keys: named, ..Default::default() }
+        };
         for (_, action) in &mut changes {
             *action = stored(*action)?;
         }
         let phrase = phrase(if fn_map { &[] } else { &changes })?;
-        Ok(Self { tables: vec![(map, table(map, &changes)?)], macros: vec![], phrase })
+        Ok(Self { tables: vec![(map, table(map, &changes)?)], macros: vec![], phrase, layer })
     }
 
-    /// A whole layer: "keys" and "fn" with KEY: ACTION or KEY: "macro:NAME", and
-    /// "macros" with NAME: {"type": TEXT} or {"press": ["lctrl+c", ...]}.
+    /// A layer file, see `Layer::parse`.
     pub fn layer(file: &Value) -> Result<Self> {
-        let bad = |why: String| Err(Error::other(why));
-        let Some(all) = file.as_object() else {
-            return bad("Expected a JSON object".into());
+        Self::of(&Layer::parse(file)?)
+    }
+
+    /// Replaces all three tables.
+    pub fn of(layer: &Layer) -> Result<Self> {
+        let named: Vec<_> = layer.macros.iter().collect();
+        let changes = |keys: &Keys| -> Result<Vec<(usize, u32)>> {
+            let value = |does: &Does| match does {
+                Does::Action(action) => stored(*action),
+                Does::Macro(name) => {
+                    let id = named.iter().position(|m| m.0 == name);
+                    macros::play(id.ok_or_else(|| Error::other(format!("No macro called {name}")))?)
+                }
+            };
+            keys.iter().map(|(&slot, does)| Ok((slot, value(does)?))).collect()
         };
-        if let Some(other) = all.keys().find(|k| !["keys", "fn", "macros"].contains(&k.as_str())) {
-            return bad(format!("Unknown part {other}. Expected keys, fn or macros"));
-        }
-        let part = |name: &str| match all.get(name) {
-            None => Ok(vec![]),
-            Some(Value::Object(part)) => Ok(part.iter().collect::<Vec<_>>()),
-            Some(_) => Err(Error::other(format!("{name} is not a JSON object"))),
-        };
-        let named = part("macros")?;
-        let changes = |name: &str| -> Result<Vec<(usize, u32)>> {
-            part(name)?
-                .into_iter()
-                .map(|(key, action)| {
-                    let slot = keymap::target(key)?;
-                    let action = action
-                        .as_str()
-                        .ok_or_else(|| Error::other(format!("The action of {key} is not a text")))?;
-                    let value = match action.strip_prefix("macro:") {
-                        Some(name) => {
-                            let id = named.iter().position(|m| m.0 == name);
-                            macros::play(id.ok_or_else(|| Error::other(format!("No macro called {name}")))?)?
-                        }
-                        None => stored(keymap::action(action)?)?,
-                    };
-                    Ok((slot, value))
-                })
-                .collect()
-        };
-        let (plain, combos) = (changes("keys")?, changes("fn")?);
+        let (plain, combos) = (changes(&layer.keys)?, changes(&layer.combos)?);
         let macros = macros::all(&named)?;
         Ok(Self {
             // Macros first, so no key ever points to one that is not there.
@@ -154,6 +154,7 @@ impl Change {
             ],
             macros,
             phrase: phrase(&plain)?,
+            layer: layer.clone(),
         })
     }
 
@@ -215,11 +216,13 @@ fn undo(dev: &mut impl Port, change: &Change) -> Result<()> {
 }
 
 /// Stores the tables and changes to layer 3, where `confirm` has a phrase typed.
-/// Without it layer 3 gets what is built in. Ends on the base layer.
+/// Without it layer 3 gets what is built in. Ends on the base layer. What layer 3
+/// has then goes to the memory.
 pub fn save(
     dev: &mut impl Port,
     change: &Change,
-    confirm: impl FnOnce(&str) -> Result<bool>,
+    memory: &Memory,
+    confirm: impl FnOnce(&'static str) -> Result<bool>,
     pause: impl Fn(Duration),
     out: &mut impl Out,
 ) -> Result<()> {
@@ -228,17 +231,27 @@ pub fn save(
     writeln!(out, "Replacing all {names} of layer 3. Hands off the keyboard for 3 seconds")?;
     pause(Duration::from_secs(3));
     dev.write(Write::Ping)?;
+    let maps: Vec<_> = change.tables.iter().map(|t| t.0).collect();
+    let known = memory.forget(&maps)?;
     let mut done = store(dev, change).and_then(|()| {
         dev.write(Write::Layer3)?;
         writeln!(out, "Stored. The keyboard is on layer 3 now")?;
         if confirm(change.phrase)? { Ok(()) } else { Err(Error::other("The phrase was not confirmed")) }
     });
+    let nothing = Layer::default();
+    let mut holds = Some(&change.layer);
     if let Err(first) = done {
-        let undone = match undo(dev, change) {
+        let undone = undo(dev, change);
+        holds = undone.is_ok().then_some(&nothing);
+        let undone = match undone {
             Ok(()) => format!("Layer 3 has its built-in {names} again"),
             Err(error) => format!("Layer 3 may have wrong {names}, do not use Fn+R: {error}"),
         };
         done = Err(Error::other(format!("{first}. {undone}")));
+    }
+    // The keyboard is fine without it.
+    if let Some(Err(error)) = holds.map(|layer| memory.keep(known, layer, &maps)) {
+        writeln!(out, "This computer will not remember what is on layer 3: {error}")?;
     }
     finish(dev, &pause, done, out)?;
     writeln!(out, "Your {names} are kept on layer 3 only. Press Fn+R to use them, and again to leave")?;
@@ -292,7 +305,7 @@ mod tests {
         assert!(keys(&["q=a"]).is_ok());
         let combos = parse(true, &["m=mute"]).unwrap();
         let mut board = Board { model: 9, ..Default::default() };
-        save(&mut board, &combos, |_| Ok(false), |_| (), &mut vec![]).unwrap_err();
+        save(&mut board, &combos, &Memory(None), |_| Ok(false), |_| (), &mut vec![]).unwrap_err();
         // Nothing here may touch the plain keys, also when it is undone.
         let pages: Vec<_> = board.sent.iter().map(|w| w.request().unwrap()).collect();
         assert_eq!(pages.iter().filter(|p| p[..6] == [0x21, 4, 7, 0, 0, 0]).count(), 2);
@@ -308,7 +321,7 @@ mod tests {
         let file = serde_json::from_str(include_str!("../../layers/gk64-example.json")).unwrap();
         let change = Change::layer(&file).unwrap();
         let mut board = Board { model: 9, ..Default::default() };
-        save(&mut board, &change, |_| Ok(true), |_| (), &mut vec![]).unwrap();
+        save(&mut board, &change, &Memory(None), |_| Ok(true), |_| (), &mut vec![]).unwrap();
         let count = |op, kind| {
             board.sent.iter().filter(|w| {
                 let page = w.request().unwrap();
@@ -327,7 +340,7 @@ mod tests {
         // Every failure clears all three.
         for step in 1..=board.sent.len() - 2 {
             let mut board = Board { model: 9, fail: vec![step], ..Default::default() };
-            let error = save(&mut board, &change, |_| Ok(true), |_| (), &mut vec![]).unwrap_err();
+            let error = save(&mut board, &change, &Memory(None), |_| Ok(true), |_| (), &mut vec![]).unwrap_err();
             assert!(error.to_string().contains("again"), "{error}");
             assert_eq!(board.sent[step + 1..], [
                 Write::EraseKeys(Map::Plain), Write::EraseKeys(Map::Fn), Write::EraseKeys(Map::Macros), Write::Base,
@@ -379,7 +392,7 @@ mod tests {
 
     fn run(board: &mut Board, answer: bool) -> Result<()> {
         let mut out = vec![];
-        let result = save(board, &keys(&["caps=esc"]).unwrap(), |_| Ok(answer), |_| (), &mut out);
+        let result = save(board, &keys(&["caps=esc"]).unwrap(), &Memory(None), |_| Ok(answer), |_| (), &mut out);
         // Says where the keys are, but only if they were kept.
         assert_eq!(String::from_utf8(out).unwrap().contains("Press Fn+R"), result.is_ok());
         result
@@ -413,5 +426,33 @@ mod tests {
         let mut board = Board { model: 9, fail: vec![2, 3], ..Default::default() };
         assert!(run(&mut board, true).unwrap_err().to_string().contains("do not use Fn+R"));
         assert_eq!(board.sent.last(), Some(&Write::Base));
+    }
+
+    #[test]
+    fn what_is_stored_is_remembered() {
+        let path = std::env::temp_dir().join(format!("gk68-memory-{}.json", std::process::id()));
+        let memory = Memory::at(path.clone());
+        let file = serde_json::from_str(include_str!("../../layers/gk64-example.json")).unwrap();
+        let layer = Layer::parse(&file).unwrap();
+        let all = Change::of(&layer).unwrap();
+        let write = |change: &Change, yes, fail: &[usize]| {
+            let mut board = Board { model: 9, fail: fail.to_vec(), ..Default::default() };
+            save(&mut board, change, &memory, |_| Ok(yes), |_| (), &mut vec![]).is_ok()
+        };
+        // The other two parts are still unknown.
+        assert!(write(&keys(&["a=b"]).unwrap(), true, &[]) && memory.layer().is_none());
+        assert!(write(&all, true, &[]) && memory.layer().unwrap() == layer);
+        // Only the keys change, and only they are cleared without the phrase.
+        assert!(write(&keys(&["a=b"]).unwrap(), true, &[]));
+        let now = memory.layer().unwrap();
+        assert!(now.combos == layer.combos && now.macros == layer.macros);
+        assert_eq!(now.keys, Keys::from([(9, Does::Action(0x0500))]));
+        assert!(!write(&keys(&["a=c"]).unwrap(), false, &[]));
+        assert!(memory.layer().unwrap() == Layer { keys: Keys::new(), ..layer.clone() });
+        // The keyboard did not even take the first write, so nothing changed.
+        assert!(!write(&all, true, &[0]) && memory.layer().is_some());
+        // Undoing failed too, so nobody knows.
+        assert!(!write(&all, true, &[1, 2]) && memory.layer().is_none());
+        assert!(!path.exists());
     }
 }

@@ -75,7 +75,7 @@ impl std::fmt::Debug for Held {
 }
 
 impl Write {
-    pub(super) fn request(self) -> Result<Page> {
+    pub fn request(self) -> Result<Page> {
         let mut page = [0; 64];
         let head = match self {
             Write::Base => [0x0b, 1],

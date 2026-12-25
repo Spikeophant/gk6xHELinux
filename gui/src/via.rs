@@ -239,9 +239,14 @@ pub fn read() -> Result<State, String> {
     read().map_err(|e: std::io::Error| e.to_string())
 }
 
-/// The IF68 if it is plugged in and the GK68 is not.
+/// The first that is plugged in.
 pub fn first() -> Keyboard {
-    if gk68::discover().is_err() && via::attached(&IF68) { Keyboard::If68 } else { Keyboard::Gk68 }
+    match () {
+        _ if gk68::discover().is_ok() => Keyboard::Gk68,
+        _ if via::attached(&IF68) => Keyboard::If68,
+        _ if gk68::semitek::attached() => Keyboard::Gk64,
+        _ => Keyboard::Gk68,
+    }
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {

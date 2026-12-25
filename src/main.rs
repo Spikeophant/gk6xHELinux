@@ -145,7 +145,8 @@ fn main() -> Result<()> {
             let mut dev = semitek::Device::open()?;
             ignore_signals();
             let confirm = |phrase: &str| confirm_typed(phrase, 60, |line| live_switch::same_typed(line, phrase));
-            semitek::remap::save(&mut dev, &change, confirm, std::thread::sleep, &mut io::stdout())?;
+            let memory = semitek::layer::Memory::here()?;
+            semitek::remap::save(&mut dev, &change, &memory, confirm, std::thread::sleep, &mut io::stdout())?;
         }
         [cmd] if cmd == "semitek-identity" => {
             print!("{}", semitek::render(&semitek::identify(&mut semitek::Device::open()?)?));

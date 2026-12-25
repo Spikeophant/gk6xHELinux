@@ -1,6 +1,7 @@
 //! Shows the keys and lighting the board really holds, and changes them.
 //! Every write goes through the library's own set and restore functions.
 mod board;
+mod gk64;
 mod lighting;
 mod settings;
 mod via;
@@ -44,6 +45,7 @@ const PHRASE_BOX: &str = "phrase";
 enum Keyboard {
     Gk68,
     If68,
+    Gk64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,8 +116,10 @@ struct Job {
 
 struct App {
     /// The one on display. The rest of this struct is about the GK68, except
-    /// the four fields after this one.
+    /// the six fields after this one.
     keyboard: Keyboard,
+    gk64: gk64::Status,
+    gk64_edits: gk64::Edits,
     via: via::Status,
     layer: usize,
     place: Option<via::Place>,
@@ -151,6 +155,8 @@ enum Message {
     ShowLayer(usize),
     SelectPlace(via::Place),
     Via(via::Edit),
+    Gk64Loaded(Result<Box<gk64::State>, String>),
+    Gk64(gk64::Edit),
     Loaded(Result<Board, String>),
     Show(View),
     Select(usize),
@@ -196,6 +202,8 @@ impl App {
     fn new(status: Status) -> Self {
         Self {
             keyboard: Keyboard::Gk68,
+            gk64: gk64::Status::Reading,
+            gk64_edits: gk64::Edits::new(None),
             via: via::Status::Reading,
             layer: 0,
             place: None,
@@ -220,8 +228,9 @@ impl App {
 
     fn start() -> (Self, Task<Message>) {
         let mut app = Self::new(Status::Reading);
-        let dir = std::env::home_dir().map(|home| home.join(".config/gk68/themes"));
-        app.themes = lighting::themes(dir.as_deref());
+        let dir = std::env::home_dir().map(|home| home.join(".config/gk68"));
+        app.themes = lighting::themes(dir.as_ref().map(|dir| dir.join("themes")).as_deref());
+        app.gk64_edits = gk64::Edits::new(dir.map(|dir| dir.join("layers")).as_deref());
         app.keyboard = via::first();
         (app, Task::done(Message::Read))
     }
@@ -264,8 +273,11 @@ impl App {
         ) && !stuck;
         let left_changed = job.saved.is_some() && !undone;
         self.outcome = Some(result.map(|()| match job.kind {
+            Kind::Gk64Layer if job.restoring => "Undone. Layer 3 has the earlier keys, Fn combos and macros again.",
             _ if job.restoring => "Undone. The earlier settings are back and verified.",
             Kind::Clock => "Done. The screen has the time of this computer.",
+            Kind::Gk64Layer => "Done. The keyboard checked and stored it on layer 3. Press Fn+R to use it, and again to leave.",
+            Kind::Gk64Lights => "Done. The keyboard checked and stored the theme on layer 3. Press Fn+R to see it.",
             _ if !left_changed => "Already set. Nothing was written.",
             Kind::Keys | Kind::ViaKeys => "Done. The new keys are on the keyboard and verified.",
             Kind::Fn => "Done. The new Fn combos are on the keyboard and verified.",
@@ -294,6 +306,12 @@ impl App {
         }
         if !failed && job.kind == Kind::ViaLights {
             self.via_edits.light = via::Tweaks::default();
+        }
+        if !failed && job.kind == Kind::Gk64Layer {
+            self.gk64_edits.draft = None;
+        }
+        if !failed && job.kind == Kind::Gk64Lights {
+            self.gk64_edits.theme = None;
         }
         if !failed && job.kind == Kind::Debounce {
             self.debounce = None;
@@ -352,6 +370,10 @@ impl App {
                 self.via = via::Status::Reading;
                 return Task::perform(async { via::read() }, Message::ViaLoaded);
             }
+            Message::Read if self.keyboard == Keyboard::Gk64 => {
+                self.gk64 = gk64::Status::Reading;
+                return Task::perform(async { gk64::read() }, Message::Gk64Loaded);
+            }
             // Never while a read runs, so no two can overlap.
             Message::Use(keyboard) if keyboard != self.keyboard && !self.reading() => {
                 self.keyboard = keyboard;
@@ -359,6 +381,7 @@ impl App {
                 let ready = match keyboard {
                     Keyboard::Gk68 => matches!(self.status, Status::Ready(_)),
                     Keyboard::If68 => matches!(self.via, via::Status::Ready(_)),
+                    Keyboard::Gk64 => matches!(self.gk64, gk64::Status::Ready(_)),
                 };
                 if !ready {
                     return self.update(Message::Read);
@@ -370,6 +393,16 @@ impl App {
                 self.via = via::Status::Ready(state);
             }
             Message::ViaLoaded(Err(e)) => self.via = via::Status::Failed(e),
+            Message::Gk64Loaded(Ok(state)) => {
+                self.gk64_edits.refresh(&state);
+                self.gk64 = gk64::Status::Ready(state);
+            }
+            Message::Gk64Loaded(Err(e)) => self.gk64 = gk64::Status::Failed(e),
+            Message::Gk64(edit) => {
+                if let Some(order) = gk64::update(self, edit) {
+                    return self.write(order);
+                }
+            }
             Message::ShowLayer(n) => {
                 self.layer = n;
                 self.via_edits.lighting = false;
@@ -577,6 +610,7 @@ impl App {
         match self.keyboard {
             Keyboard::Gk68 => matches!(self.status, Status::Reading),
             Keyboard::If68 => matches!(self.via, via::Status::Reading),
+            Keyboard::Gk64 => matches!(self.gk64, gk64::Status::Reading),
         }
     }
 
@@ -621,11 +655,13 @@ impl App {
         let failed = match self.keyboard {
             Keyboard::Gk68 => matches!(self.status, Status::Failed(_)),
             Keyboard::If68 => matches!(self.via, via::Status::Failed(_)),
+            Keyboard::Gk64 => matches!(self.gk64, gk64::Status::Failed(_)),
         };
         let (dot, state) = match () {
             _ if self.job.is_some() => (ORCHID, "Writing to the keyboard"),
             _ if reading => (LILAC, "Reading the keyboard..."),
             _ if failed => (ERROR, "Not connected"),
+            _ if self.keyboard == Keyboard::Gk64 => (SUCCESS, "Connected"),
             _ => (SUCCESS, "Connected, showing what the board holds"),
         };
         let pick = |name, keyboard| {
@@ -638,6 +674,7 @@ impl App {
         let header = row![
             pick("GK68", Keyboard::Gk68),
             pick("IF68", Keyboard::If68),
+            pick("GK64", Keyboard::Gk64),
             text("●").size(14).color(dot),
             text(state).size(14).color(MUTED),
             space::horizontal(),
@@ -648,6 +685,7 @@ impl App {
         let body = match &self.status {
             _ if let Some(job) = &self.job => writing(job),
             _ if self.keyboard == Keyboard::If68 => via::view(self),
+            _ if self.keyboard == Keyboard::Gk64 => gk64::view(self),
             Status::Reading => note("This takes a few seconds. Nothing is written.", MUTED),
             Status::Failed(e) => note(
                 format!("{e}\n\nPlug the keyboard in by USB, close qmk.top, then read again."),
@@ -678,6 +716,7 @@ impl App {
                 Kind::Profile => "profile number",
                 Kind::Switches => "switch types",
                 Kind::ViaKeys | Kind::ViaLights | Kind::Clock => "keys, knob and lighting",
+                Kind::Gk64Layer | Kind::Gk64Lights => "layer",
             };
             out = out.push(
                 row![
@@ -907,6 +946,8 @@ fn writing(job: &Job) -> Element<'_, Message> {
         Kind::Keys | Kind::Fn | Kind::ViaKeys => "Applying your changes",
         Kind::Lights | Kind::ViaLights => "Changing the lighting",
         Kind::Clock => "Setting the clock on the screen",
+        Kind::Gk64Layer => "Storing layer 3",
+        Kind::Gk64Lights => "Storing the theme on layer 3",
         Kind::Paint => "Painting all effects",
         Kind::Theme => "Storing the theme",
         Kind::Debounce => "Changing the debounce",
@@ -925,6 +966,7 @@ fn writing(job: &Job) -> Element<'_, Message> {
     let name = match job.kind.keyboard() {
         Keyboard::Gk68 => "GK68",
         Keyboard::If68 => "IF68",
+        Keyboard::Gk64 => "GK64",
     };
     let ask = format!("The change is live. To keep it, type this on the {name}, then Enter:");
     let say = if job.wrong { "That does not match. Try again." } else { "" };
@@ -1555,6 +1597,188 @@ mod tests {
             let _ = app.update(Message::ViaLoaded(Ok(dev.state())));
             assert_eq!(app.via_edits.plan.len(), 1);
         }
+    }
+
+    /// A simulated GK64: what was written, and which writes fail.
+    #[derive(Clone, Default)]
+    struct FakeGk64(Arc<Mutex<Vec<gk68::semitek::light::Write>>>, Vec<usize>);
+
+    fn sealed(mut page: Page) -> Page {
+        let crc = |data: &[u8]| {
+            data.iter().fold(0xffffu16, |crc, &byte| {
+                (0..8).fold(crc ^ (u16::from(byte) << 8), |crc, _| {
+                    if crc & 0x8000 != 0 { (crc << 1) ^ 0x1021 } else { crc << 1 }
+                })
+            })
+        };
+        if page[..2] == [1, 8] {
+            let sum = crc(&page[8..14]);
+            page[14..16].copy_from_slice(&sum.to_le_bytes());
+        }
+        page[6..8].fill(0);
+        let sum = crc(&page);
+        page[6..8].copy_from_slice(&sum.to_le_bytes());
+        page
+    }
+
+    impl gk68::semitek::Link for FakeGk64 {
+        fn read(&mut self, what: gk68::semitek::Read) -> gk68::Result<Page> {
+            let mut page = what.request();
+            page[2] = 1;
+            let (model, firmware) = (656801801u32.to_le_bytes(), 0x9020_6410u32.to_le_bytes());
+            let id = if page[1] == 8 { model } else { firmware };
+            page[8..12].copy_from_slice(&id);
+            Ok(sealed(page))
+        }
+    }
+
+    impl gk68::semitek::light::Port for FakeGk64 {
+        fn write(&mut self, what: gk68::semitek::light::Write) -> gk68::Result<Page> {
+            let mut sent = self.0.lock().unwrap();
+            sent.push(what);
+            if self.1.contains(&sent.len()) {
+                return Err(std::io::Error::other("broken"));
+            }
+            let mut page = what.request()?;
+            // 0 is good, except for lighting.
+            page[1] = u8::from(page[0] == 0x27);
+            Ok(sealed(page))
+        }
+        fn macro_key(&mut self, _: Duration) -> gk68::Result<Option<u8>> {
+            Ok(None)
+        }
+    }
+
+    use gk68::semitek::layer::{Does, Layer, Memory};
+
+    /// Made up, with more presses on keys further on.
+    fn gk64_state(known: Option<Layer>) -> Message {
+        let counts = std::array::from_fn(|n| (n * n * n) as u32);
+        Message::Gk64Loaded(Ok(Box::new(gk64::State { counts, known })))
+    }
+
+    fn on_gk64(known: Option<Layer>) -> App {
+        let mut app = ready();
+        click(&mut app, "GK64");
+        assert!(app.reading());
+        let _ = app.update(gk64_state(known));
+        app
+    }
+
+    fn drive_gk64(app: &mut App, dev: &FakeGk64, memory: &std::path::Path, order: Order, at_ask: impl FnMut(&mut App)) {
+        let (dev, memory) = (dev.clone(), Memory::at(memory.into()));
+        drive_with(app, at_ask, move |path, events, answers, tick| {
+            writer::run_gk64(|| Ok(dev), &memory, order, |_| Ok(path), events, answers, |_| (), tick);
+        });
+    }
+
+    fn keep(app: &mut App) {
+        let phrase = app.job.as_ref().unwrap().ask.unwrap();
+        assert!(ui(app).find("The change is live. To keep it, type this on the GK64, then Enter:").is_ok());
+        let _ = app.update(Message::Typed(phrase.into()));
+        let _ = app.update(Message::Confirm);
+    }
+
+    #[test]
+    fn gk64_layer_applies_and_undoes() {
+        let (dev, file) = (FakeGk64::default(), std::path::PathBuf::from(temp_path()));
+        let mut app = on_gk64(None);
+        assert!(ui(&app).find("Apply to keyboard").is_err());
+        click(&mut app, "Example");
+        let order = Order::Gk64Layer(app.gk64_edits.draft.clone().unwrap());
+        click(&mut app, "Apply to keyboard");
+        drive_gk64(&mut app, &dev, &file, order, keep);
+        // Nothing was known before, so there is nothing to go back to.
+        assert!(matches!(app.outcome, Some(Ok(_))) && app.undo.is_empty() && app.gk64_edits.draft.is_none());
+        let first = Memory::at(file.clone()).layer().unwrap();
+        assert_eq!(first.keys[&CAPS], Does::Action(0x2900));
+
+        // Caps Lock to a macro. Q is protected with Fn only.
+        let _ = app.update(gk64_state(Some(first.clone())));
+        assert!(ui(&app).find("Apply to keyboard").is_err());
+        let slot = |name: &str| (0..128).find(|&i| position(i) == name).unwrap();
+        for (tab, name, planned) in [("Fn combos", "Q", false), ("Keys", "Enter", false), ("Keys", "Caps Lock", true)] {
+            click(&mut app, tab);
+            let _ = app.update(Message::Gk64(gk64::Edit::Select(slot(name))));
+            let _ = app.update(Message::Gk64(gk64::Edit::Assign(gk64::macro_action("hello"))));
+            assert_eq!(app.gk64_edits.draft.is_some(), planned, "{name}");
+        }
+        let second = app.gk64_edits.draft.clone().unwrap();
+        click(&mut app, "Apply to keyboard");
+        drive_gk64(&mut app, &dev, &file, Order::Gk64Layer(second.clone()), keep);
+        assert!(Memory::at(file.clone()).layer().unwrap() == second);
+
+        let _ = app.update(gk64_state(Some(second.clone())));
+        let backup = app.undo.last().cloned().unwrap();
+        click(&mut app, "Undo last change");
+        drive_gk64(&mut app, &dev, &file, Order::Restore(backup.clone()), keep);
+        assert!(Memory::at(file.clone()).layer().unwrap() == first && app.undo.is_empty());
+
+        // Without the phrase it is all built-in, and what was there can come back.
+        let _ = app.update(gk64_state(Some(first)));
+        let _ = app.update(Message::Gk64(gk64::Edit::Empty));
+        let _ = app.update(Message::Gk64(gk64::Edit::Apply));
+        drive_gk64(&mut app, &dev, &file, Order::Gk64Layer(second), |app| click(app, "Undo now"));
+        assert!(matches!(&app.outcome, Some(Err(e)) if e.contains("built-in")));
+        assert!(Memory::at(file.clone()).layer().unwrap() == Layer::default() && app.undo.len() == 1);
+        std::fs::remove_file(&app.undo[0].path).unwrap();
+        std::fs::remove_file(backup.path).unwrap();
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn gk64_macros_are_checked_and_go_with_their_keys() {
+        let mut app = on_gk64(Some(Layer::default()));
+        click(&mut app, "Macros");
+        let add = |app: &mut App, name: &str, text: &str| {
+            let _ = app.update(Message::Gk64(gk64::Edit::Name(name.into())));
+            let _ = app.update(Message::Gk64(gk64::Edit::Text(text.into())));
+            click(app, "Add macro");
+        };
+        for (name, text) in [("", "a"), ("x", ""), ("x", "caf\u{e9}"), ("x", &"a".repeat(32))] {
+            add(&mut app, name, text);
+            assert!(app.gk64_edits.draft.is_none(), "{text}");
+        }
+        add(&mut app, "hi", "hi\\n");
+        assert!(ui(&app).find("types 3 characters").is_ok());
+        click(&mut app, "Presses keys");
+        add(&mut app, "copy", "lctrl+a, lctrl+c");
+        assert!(ui(&app).find("presses 2 in a row").is_ok());
+        click(&mut app, "Keys");
+        let _ = app.update(Message::Gk64(gk64::Edit::Select(CAPS)));
+        let _ = app.update(Message::Gk64(gk64::Edit::Assign(gk64::macro_action("hi"))));
+        assert!(ui(&app).find("Macro").is_ok());
+        let _ = app.update(Message::Gk64(gk64::Edit::DropMacro("hi".into())));
+        let draft = app.gk64_edits.draft.clone().unwrap();
+        assert!(draft.keys.is_empty() && draft.macros.len() == 1);
+        let _ = app.update(Message::Gk64(gk64::Edit::DropMacro("copy".into())));
+        assert!(app.gk64_edits.draft.is_none(), "the same as before again");
+    }
+
+    #[test]
+    fn gk64_lighting_and_wear() {
+        let mut app = on_gk64(None);
+        click(&mut app, "Wear");
+        // Key 87, Up, is the highest of our numbers.
+        assert!(ui(&app).find("658503").is_ok() && ui(&app).find("658k").is_ok());
+        click(&mut app, "Lighting");
+        assert!(ui(&app).find("Store on layer 3").is_err());
+        click(&mut app, "CyberPastel");
+        click(&mut app, "Store on layer 3");
+        let picture = gk68::semitek::keys::themed(app.themes[0].as_ref().unwrap());
+        let (dev, file) = (FakeGk64::default(), std::path::PathBuf::from(temp_path()));
+        drive_gk64(&mut app, &dev, &file, Order::Gk64Lights(Box::new(picture)), |_| panic!("no phrase"));
+        assert!(matches!(app.outcome, Some(Ok(w)) if w.contains("theme")), "{:?}", app.outcome);
+        assert!(app.gk64_edits.theme.is_none() && app.undo.is_empty());
+        let stored = |w: &gk68::semitek::light::Write| matches!(w, gk68::semitek::light::Write::StoreLighting(_));
+        assert_eq!(dev.0.lock().unwrap().iter().filter(|w| stored(w)).count(), 19);
+        // A failure is shown, and the theme stays picked to try again.
+        let _ = app.update(gk64_state(None));
+        let _ = app.update(Message::Gk64(gk64::Edit::Theme(0)));
+        click(&mut app, "Store on layer 3");
+        let dev = FakeGk64(Default::default(), vec![5]);
+        drive_gk64(&mut app, &dev, &file, Order::Gk64Lights(Box::new(picture)), |_| ());
+        assert!(matches!(app.outcome, Some(Err(_))) && app.gk64_edits.theme.is_some());
     }
 
     #[test]
@@ -2338,6 +2562,17 @@ mod tests {
         edit(&mut app, via::Edit::Effect("breathing"));
         edit(&mut app, via::Edit::ShowLighting);
         draw(&app, "if68-light");
+        let _ = app.update(Message::Use(Keyboard::Gk64));
+        let _ = app.update(gk64_state(None));
+        draw(&app, "gk64");
+        let _ = app.update(Message::Gk64(gk64::Edit::Load(0)));
+        let _ = app.update(Message::Gk64(gk64::Edit::Select(CAPS)));
+        draw(&app, "gk64-plan");
+        for (tab, name) in [(gk64::Tab::Combos, "fn"), (gk64::Tab::Macros, "macros"), (gk64::Tab::Lighting, "light"), (gk64::Tab::Wear, "wear")] {
+            let _ = app.update(Message::Gk64(gk64::Edit::Show(tab)));
+            let _ = app.update(Message::Gk64(gk64::Edit::Theme(0)));
+            draw(&app, &format!("gk64-{name}"));
+        }
         let _ = app.update(Message::Use(Keyboard::Gk68));
         let mut main = BASE.to_vec();
         (main[86], main[87], main[88]) = (0x4a00, 0x4d00, 0x4c00);

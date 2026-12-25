@@ -189,7 +189,14 @@ systemctl --user daemon-reload
 systemctl --user enable --now gk68-notify
 ```
 
-### GK64 lights (Semitek, 1ea7:0907)
+### GK64 (Semitek, 1ea7:0907)
+
+Select GK64 in the window to put keys, Fn combos, macros and a theme on layer 3, and to
+see how often each key was pressed. Fn+R changes to layer 3 and back. The base layer is
+never written. The keyboard cannot tell what a layer holds, so what was stored is kept in
+`~/.local/state/gk68/semitek-layer3.json`, also by the `semitek-keys`, `semitek-fn` and
+`semitek-layer` commands. That file has the macros in plain text and only you can read it.
+Layer files like `layers/gk64-example.json` go in `~/.config/gk68/layers`.
 
 `gk68-notify lights [THEME_FILE]` keeps a theme on the keyboard while it runs,
 CyberPastel if no file is named. A message from any app sends a ripple over the
@@ -197,7 +204,8 @@ keyboard, and Escape stays green until all are dismissed. What they say is not u
 Keys stored on the keyboard's own layers do not work meanwhile. Add `--keys LAYER_FILE`
 to use the keys, Fn combos and macros of a file like `layers/gk64-example.json`. With
 `--music`, bars show what the computer plays, and the theme is back after 3 s of silence.
-That needs parec from pulseaudio-utils. It listens to the output, not to a microphone. The lighting saved on the keyboard is not changed and
+That needs parec from pulseaudio-utils. It listens to the output, not to a microphone.
+The lighting saved on the keyboard is not changed and
 comes back when it stops, on the base layer. To start it at login:
 
 ```fish

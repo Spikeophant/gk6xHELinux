@@ -27,7 +27,7 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   on the driver layer, so keys stored on layer 3 do not work. `--keys LAYER_FILE`
   loads keys and Fn combos there (16 01, 16 02), which works (the owner, 2026-12-25). Macros
   there are played by gk68-notify (18 01, 15 02), which works (the owner, 2026-12-25). `--music` shows a
-  spectrum of the sound output (notify/src/music.rs), not seen live yet. Next: the window. The lights go
+  spectrum of the sound output (notify/src/music.rs), which works (the owner, 2026-12-25). The lights go
   back to the saved ones since they are turned off first.
   68s with the same protocol can follow.
 
@@ -38,7 +38,11 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   `semitek-fn KEY=ACTION... --write` does Fn combos there, and it works.
   `semitek-layer FILE --write` does keys, Fn and macros together, and all of it works
   (the owner, 2026-12-25). See
-  layers/gk64-example.json. Next: notifications, music, the window.
+  layers/gk64-example.json.
+- GK64 in the window (gui/src/gk64.rs): layer 3 and the key counters. No new opcodes. Not run
+  live yet. src/semitek/layer.rs remembers what was stored, for all front ends. It forgets
+  before the first erase, and stays empty if undoing fails too. It does not tell two GK64s
+  apart, and does not notice changes by other software. Next: the 40% and the Keychron over VIA.
 
 ## Ideas from the owner, 2026-12-25
 One service for every board that has something to show: the IF68 page as now, live

@@ -70,6 +70,9 @@ with evidence, distinguishing vendor code from actual wired observations.
   combos and macros of layer 3 together. Macros play once, and errors never show them.
   gk68-notify lights --keys FILE sends keys to the driver layer (16 01, 16 02), RAM only,
   and plays macros there (15 02) when 18 01 names one of ours. Other 15 and 18 are ignored.
+  The window does the same through
+  semitek::remap::save and semitek::saved::save. What layer 3 holds is only known from
+  src/semitek/layer.rs, a private file with macros in it: never print it.
   Never send 04 02 or 04 04, they clear counters. Key press packets (15, 18) are never
   shown. The owner approved on 2026-12-25 writing the saved
   layers of the GK64 without a backup, since no way to read them is known. The

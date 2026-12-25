@@ -62,6 +62,27 @@ const WIDTHS: [&[u8]; 5] = [
     &[5, 5, 5, 25, 4, 4, 4, 4, 4],
 ];
 
+/// A key as drawn. The slot is the one of the same key on the GK68, and the width
+/// is in keys.
+pub struct Key {
+    pub slot: usize,
+    pub number: usize,
+    pub width: f32,
+}
+
+pub fn rows() -> Vec<Vec<Key>> {
+    let mut keys = numbered();
+    let row = |widths: &&[u8]| {
+        let key = |&width: &u8| {
+            let (number, key) = keys.next().expect("as many as widths");
+            let slot = BASE.iter().position(|&other| other == key).expect("all are on the GK68");
+            Key { slot, number, width: f32::from(width) / 4.0 }
+        };
+        widths.iter().map(key).collect()
+    };
+    WIDTHS.iter().map(row).collect()
+}
+
 /// Light and middle of every key, in keys from the top left corner.
 pub fn places() -> impl Iterator<Item = (usize, f32, f32)> {
     let middles = WIDTHS.iter().enumerate().flat_map(|(row, widths)| {

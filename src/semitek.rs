@@ -3,6 +3,7 @@
 //! Sources: wgwoods' notes and pixeltris/GK6X, see PROTOCOL.md.
 pub mod counts;
 pub mod keys;
+pub mod layer;
 pub mod learn;
 pub mod light;
 mod macros;
@@ -54,7 +55,7 @@ fn packet_crc(page: &Page) -> [u8; 2] {
 }
 
 impl Read {
-    fn request(self) -> Page {
+    pub fn request(self) -> Page {
         let mut page = [0; 64];
         let head = match self {
             Read::Firmware => [1, 1],
@@ -150,6 +151,11 @@ impl Drop for Device {
         // Sole owner of a non-null handle from hid_open_path.
         unsafe { crate::hid_close(self.ptr) }
     }
+}
+
+/// Whether one is plugged in.
+pub fn attached() -> bool {
+    find(&SEMITEK).is_ok()
 }
 
 /// Whether another program of ours waits for the keyboard.
