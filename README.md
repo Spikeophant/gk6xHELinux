@@ -151,6 +151,9 @@ test picture. The other pictures may turn white. None of them can be saved.
 20, most of which is sent while it plays. Press Fn+P first to see it. The GIFs cannot
 be saved. If the screen hangs, unplug USB and switch the battery off for 10 seconds.
 
+`gk68 if68-switch-test --write` puts two still pages there, 1 and 2, and switches between
+them. Same warnings as above.
+
 `gk68-notify watch` shows desktop notifications on the screen. Name apps after it to
 show only those. `gk68-notify names` prints the names of apps as they notify. If several
 arrive during an upload, only the newest is shown. To start it at login:

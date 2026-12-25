@@ -95,3 +95,8 @@ It counted cleanly, with every frame at least 818 ms early. Still open: whether 
 corner colors are right, and whether a download page shows. Next is a page that keeps running:
 switching between files without a download page (`10`, list, `11`, `1a`, seen on the
 QK108 only), then clock, load and messages on it.
+
+`gk68 if68-switch-test --write` waits for the owner: two pages, 7 switches 2 s apart, each
+`10`, list, `11`, `1a`, then the list is read back with `14`. To learn: whether it goes
+1 2 1 2 1 2 1 2, and whether a download page or a flash shows in between. After that,
+erasing used blocks between `10` and `11` is the last unknown for a page that keeps running.

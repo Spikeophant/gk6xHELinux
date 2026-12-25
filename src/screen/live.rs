@@ -9,9 +9,18 @@ const FRAME: Duration = Duration::from_millis(1000 / PER_SECOND as u64);
 /// Frames are sent this long before they show. The QK108 reads about 3 ahead.
 const AHEAD: usize = 10;
 const SECONDS: u16 = 20;
+/// Odd, so that the test ends on page 2.
+const SWITCHES: usize = 7;
 /// An erase of more than about 5 seconds froze the QK108. Yunzii allows half a
 /// second for each block.
 const MOST_BLOCKS: usize = 8;
+
+/// Where a file is in the flash.
+#[derive(Clone, Copy, Debug)]
+struct Spot {
+    block: u8,
+    bytes: usize,
+}
 
 impl Frame {
     /// Asks where the GIFs are. Only from the start, elsewhere it froze a QK108.
@@ -19,13 +28,13 @@ impl Frame {
         Self::with_length(0x14, 56)
     }
 
-    /// Lets each GIF there is show the same file, from the start of the flash.
-    fn table(gifs: u8, blocks: u8, bytes: usize) -> [Self; 4] {
+    /// Lets each GIF there is show the same file. `blocks` is what an erase covers.
+    fn table(gifs: u8, blocks: u8, file: Spot) -> [Self; 4] {
         let mut first = Self::with_length(0x15, 56);
         (first.0[9], first.0[10]) = (gifs, blocks);
-        let [low, middle, high, _] = (bytes as u32).to_le_bytes();
+        let [low, middle, high, _] = (file.bytes as u32).to_le_bytes();
         for entry in first.0[11..].chunks_exact_mut(5).take(gifs.into()) {
-            entry.copy_from_slice(&[0, 0, low, middle, high]);
+            entry.copy_from_slice(&[file.block, 0, low, middle, high]);
         }
         let mut second = Self::with_length(0x15, 56);
         second.0[2] = 56;
@@ -120,6 +129,76 @@ fn count(size: Size) -> Result<Vec<Vec<u8>>> {
     Ok(out)
 }
 
+/// Erases the first blocks and puts files there, in the order of the web tool.
+/// Shows the first file. Returns when that may have begun to play.
+fn load(
+    panel: &mut impl Panel,
+    (gifs, blocks): (u8, u8),
+    shown: Spot,
+    files: &[(u8, &[u8])],
+    now: &impl Fn() -> Result<Moment>,
+    clock: &impl Fn() -> Duration,
+    pause: &impl Fn(Duration),
+) -> Result<Duration> {
+    let mut fill = || {
+        for frame in Frame::table(gifs, blocks, shown) {
+            send(panel, "List", &frame)?;
+        }
+        send(panel, "Erase", &Frame::erase_gifs(blocks))?;
+        pause(Duration::from_millis(500) * blocks.into());
+        files.iter().try_for_each(|&(block, data)| write(panel, usize::from(block) * BLOCK, data))
+    };
+    let filled = fill();
+    let began = clock();
+    // As the web tool does it, also after a failure.
+    let left = send(panel, "Leave", &Frame::leave()).and_then(|_| set_clock(panel, now));
+    let end = send(panel, "End", &Frame::end());
+    filled.and(left).and(end).map(|_| began)
+}
+
+/// Shows another file that is in the flash already. Without `1b`, so there
+/// should be no download page. Seen on a QK108.
+fn switch(panel: &mut impl Panel, (gifs, blocks): (u8, u8), shown: Spot) -> Result<()> {
+    let listed = send(panel, "Begin", &Frame::begin()).and_then(|_| {
+        Frame::table(gifs, blocks, shown).iter().try_for_each(|frame| send(panel, "List", frame).map(|_| ()))
+    });
+    // Whatever happened, do not leave the screen waiting.
+    let end = send(panel, "End", &Frame::end());
+    listed.and(end)?;
+    send(panel, "Show", &Frame::leave()).map(|_| ())
+}
+
+/// Puts two still pages in the flash and switches between them. Then reads the
+/// list back. Returns the longest time a switch took.
+fn alternate(
+    panel: &mut impl Panel,
+    pages: &[Vec<u8>; 2],
+    now: &impl Fn() -> Result<Moment>,
+    clock: &impl Fn() -> Duration,
+    pause: &impl Fn(Duration),
+) -> Result<Duration> {
+    if pages.iter().any(|page| page.len() > BLOCK) {
+        return Err(Error::other("A page does not fit in its block"));
+    }
+    let room = (gifs(&send(panel, "Read list", &Frame::read_table())?)?, 2);
+    let spots = [0, 1].map(|block| Spot { block, bytes: pages[usize::from(block)].len() });
+    load(panel, room, spots[0], &[(0, &pages[0]), (1, &pages[1])], now, clock, pause)?;
+    let mut longest = Duration::ZERO;
+    for n in 1..=SWITCHES {
+        // Short enough that the screen does not leave USB.
+        pause(Duration::from_secs(2));
+        let start = clock();
+        switch(panel, room, spots[n % 2])?;
+        longest = longest.max(clock() - start);
+    }
+    let reply = send(panel, "Read list", &Frame::read_table())?;
+    let [wanted, ..] = Frame::table(room.0, room.1, spots[SWITCHES % 2]);
+    if reply[8..] != wanted.bytes()[8..] {
+        return Err(Error::other(format!("The list of GIFs is not what was sent: {}", hex(&reply))));
+    }
+    Ok(longest)
+}
+
 /// Replaces all GIFs. Returns by how much the closest frame was early, which is
 /// negative if it was late. `clock` is the time since any fixed moment.
 fn play(
@@ -138,20 +217,8 @@ fn play(
         return Err(Error::other("Nothing to play"));
     };
     let gifs = gifs(&send(panel, "Read list", &Frame::read_table())?)?;
-    let mut fill = || {
-        for frame in Frame::table(gifs, blocks as u8, bytes) {
-            send(panel, "List", &frame)?;
-        }
-        send(panel, "Erase", &Frame::erase_gifs(blocks as u8))?;
-        pause(Duration::from_millis(500) * blocks as u32);
-        write(panel, 0, start)
-    };
-    let filled = fill();
-    let began = clock();
-    // As the web tool does it, also after a failure.
-    let left = send(panel, "Leave", &Frame::leave()).and_then(|_| set_clock(panel, now));
-    let end = send(panel, "End", &Frame::end());
-    filled.and(left).and(end)?;
+    let file = Spot { block: 0, bytes };
+    let began = load(panel, (gifs, blocks as u8), file, &[(0, start)], now, clock, pause)?;
     let (mut at, mut closest) = (start.len(), i64::MAX);
     for (n, piece) in rest.iter().enumerate() {
         pause((began + FRAME * n as u32).saturating_sub(clock()));
@@ -163,8 +230,19 @@ fn play(
     Ok(closest)
 }
 
-/// Replaces all GIFs with a counter, most of which is sent while it plays.
-pub fn live_test(out: &mut impl Out) -> Result<()> {
+/// Two still pages, which show 1 and 2.
+fn two_pages(size: Size) -> Result<[Vec<u8>; 2]> {
+    let page = |number| -> Result<Vec<u8>> {
+        let mut movie = Movie::new(size.width, size.height)
+            .ok_or_else(|| Error::other(format!("GIFs cannot have the size {size:?}")))?;
+        let start = movie.header(1, PER_SECOND).to_vec();
+        Ok([start, movie.frame(&counter(size, number, 2)), movie.back()].concat())
+    };
+    Ok([page(1)?, page(2)?])
+}
+
+/// Opens the screen for one of the tests below.
+fn on_screen<O: Out>(out: &mut O, work: impl FnOnce(&mut via::Lcd, &mut O) -> Result<()>) -> Result<()> {
     Frame::clock(Moment::now()?)?;
     let keep = |v: &Value| {
         let path = crate::backup_path("if68")?;
@@ -175,12 +253,32 @@ pub fn live_test(out: &mut impl Out) -> Result<()> {
     let pause = std::thread::sleep;
     let connect = || via::Device::open(&IF68);
     visit(connect, via::Lcd::open, &IF68, keep, &pause, out, |panel, out| {
+        work(panel, out).map_err(|e| {
+            Error::other(format!("{e}. If the screen hangs, unplug USB and switch the battery off for 10 seconds"))
+        })
+    })
+}
+
+/// Replaces all GIFs with two pages and switches between them.
+pub fn switch_test(out: &mut impl Out) -> Result<()> {
+    on_screen(out, |panel, out| {
+        let pages = two_pages(read_size(panel)?)?;
+        let _ = writeln!(out, "Sending    two pages, then switching {SWITCHES} times, every 2 seconds");
+        let start = std::time::Instant::now();
+        let longest = alternate(panel, &pages, &Moment::now, &|| start.elapsed(), &std::thread::sleep)?;
+        let _ = writeln!(out, "Switched   {SWITCHES} times, each in at most {} ms", longest.as_millis());
+        let _ = writeln!(out, "Read back  the list of GIFs is as sent");
+        Ok(())
+    })
+}
+
+/// Replaces all GIFs with a counter, most of which is sent while it plays.
+pub fn live_test(out: &mut impl Out) -> Result<()> {
+    on_screen(out, |panel, out| {
         let pieces = count(read_size(panel)?)?;
         let _ = writeln!(out, "Sending    the start, then the rest while it plays, {SECONDS} seconds");
         let start = std::time::Instant::now();
-        let closest = play(panel, &pieces, &Moment::now, &|| start.elapsed(), &pause).map_err(|e| {
-            Error::other(format!("{e}. If the screen hangs, unplug USB and switch the battery off for 10 seconds"))
-        })?;
+        let closest = play(panel, &pieces, &Moment::now, &|| start.elapsed(), &std::thread::sleep)?;
         let _ = writeln!(out, "Sent       every frame at least {closest} ms before its time");
         if closest < 400 {
             let _ = writeln!(out, "That is too close. Some of it may have looked broken.");
@@ -213,6 +311,9 @@ mod tests {
         /// How long each command takes.
         slow: Duration,
         list: [u8; 3],
+        /// The last list that was sent, and whether it is forgotten.
+        kept: RefCell<Option<Page>>,
+        forgets: bool,
     }
 
     impl Panel for &Fake {
@@ -226,7 +327,13 @@ mod tests {
             }
             let mut reply = page;
             if page[1] == 0x14 {
-                reply[8..11].copy_from_slice(&self.list);
+                match *self.kept.borrow() {
+                    Some(kept) if !self.forgets => reply[8..].copy_from_slice(&kept[8..]),
+                    _ => reply[8..11].copy_from_slice(&self.list),
+                }
+            }
+            if page[1] == 0x15 && page[2] == 0 {
+                *self.kept.borrow_mut() = Some(page);
             }
             frame.answer(&reply).unwrap()
         }
@@ -332,6 +439,54 @@ mod tests {
         assert_eq!(commands(&playing).iter().filter(|&&c| c == 0x19).count(), begun + 6);
     }
 
+    fn turn(fake: &Fake) -> Result<Duration> {
+        static PAGES: std::sync::OnceLock<[Vec<u8>; 2]> = std::sync::OnceLock::new();
+        let pages = PAGES.get_or_init(|| two_pages(SIZE).unwrap());
+        let pause = |time| fake.time.set(fake.time.get() + time);
+        let mut panel = fake;
+        alternate(&mut panel, pages, &|| Ok(TIME), &|| fake.time.get(), &pause)
+    }
+
+    #[test]
+    fn switching_only_changes_the_list() {
+        let fake = fake();
+        assert_eq!(turn(&fake).unwrap(), fake.slow * 7);
+        let sent = commands(&fake);
+        let mut start = sent.clone();
+        start.dedup();
+        assert_eq!(start[..10], [0x14, 0x15, 0x16, 0x18, 0x19, 0x1a, 0x10, 0x17, 0x11, 0x10]);
+        let one = [0x10, 0x15, 0x15, 0x15, 0x16, 0x11, 0x1a];
+        assert!(sent.ends_with(&[&one.repeat(SWITCHES)[..], &[0x14]].concat()));
+        assert_eq!(sent.iter().filter(|&&c| c == 0x18).count(), 1);
+        // Each list points at the page that is to be shown, and both are whole.
+        let whole = flash(&fake, fake.time.get());
+        let mut numbers = vec![];
+        for (_, page) in fake.sent.borrow().iter().filter(|(_, p)| p[1] == 0x15 && p[2] == 0) {
+            assert_eq!(page[8..11], [0, 3, 2]);
+            let at = usize::from(page[11]) * BLOCK;
+            let bytes = usize::from(page[13]) | usize::from(page[14]) << 8 | usize::from(page[15]) << 16;
+            let (frames, used) = crate::qgif::tests::play(&whole[at..at + BLOCK]);
+            assert!(used == bytes && frames.len() == 2 && frames[0] == frames[1]);
+            numbers.push((page[11], frames[0].clone()));
+        }
+        // One list for the upload, then one per switch.
+        assert_eq!(numbers.iter().map(|n| n.0).collect::<Vec<_>>(), [0, 1, 0, 1, 0, 1, 0, 1]);
+        assert!(numbers[0].1 != numbers[1].1);
+        // Never quiet for the 4 seconds after which a QK108 leaves USB.
+        let sent = fake.sent.borrow();
+        assert!(sent.windows(2).all(|two| two[1].0 - two[0].0 < Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn a_failed_switch_ends_its_session_and_stops() {
+        // The upload sends three parts, so this is the first switch.
+        let fake = Fake { fails: Some((0x15, 3)), ..fake() };
+        assert!(turn(&fake).unwrap_err().to_string().contains("List"));
+        assert!(commands(&fake).ends_with(&[0x11, 0x11, 0x10, 0x15, 0x11]));
+        let fake = Fake { forgets: true, ..self::fake() };
+        assert!(turn(&fake).unwrap_err().to_string().contains("not what was sent"));
+    }
+
     #[test]
     fn a_refusal_is_an_error() {
         let frame = Frame::erase_gifs(3);
@@ -347,6 +502,6 @@ mod tests {
         reply[9] = 9;
         assert_eq!(gifs(&reply).unwrap(), 9);
         // The largest list stays inside its report.
-        assert_eq!(Frame::table(9, 4, 5)[0].bytes()[51..], [0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..]);
+        assert_eq!(Frame::table(9, 4, Spot { block: 0, bytes: 5 })[0].bytes()[51..], [0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..]);
     }
 }
