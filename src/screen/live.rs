@@ -11,6 +11,8 @@ const AHEAD: usize = 10;
 const SECONDS: u16 = 20;
 /// Odd, so that the test ends on page 2.
 const SWITCHES: usize = 7;
+/// How often the erase test replaces the first page.
+const ERASES: u16 = 3;
 /// An erase of more than about 5 seconds froze the QK108. Yunzii allows half a
 /// second for each block.
 const MOST_BLOCKS: usize = 8;
@@ -168,6 +170,61 @@ fn switch(panel: &mut impl Panel, (gifs, blocks): (u8, u8), shown: Spot) -> Resu
     send(panel, "Show", &Frame::leave()).map(|_| ())
 }
 
+/// Erases the first blocks while a file after them is showing. The list then
+/// covers only those blocks, since a QK108 erases all that the list covers.
+fn clear(
+    panel: &mut impl Panel,
+    (gifs, blocks): (u8, u8),
+    shown: Spot,
+    pause: &impl Fn(Duration),
+) -> Result<()> {
+    if blocks == 0 || blocks > shown.block || usize::from(blocks) > MOST_BLOCKS {
+        return Err(Error::other("This would erase what is showing, or too much at once"));
+    }
+    let erased = send(panel, "Begin", &Frame::begin()).and_then(|_| {
+        for frame in Frame::table(gifs, blocks, shown) {
+            send(panel, "List", &frame)?;
+        }
+        // Outside of begin and end this froze a QK108.
+        send(panel, "Erase", &Frame::erase_gifs(blocks))?;
+        pause(Duration::from_millis(500) * blocks.into());
+        Ok(())
+    });
+    let end = send(panel, "End", &Frame::end());
+    erased.and(end).map(|_| ())
+}
+
+/// Shows page 1, then replaces it again and again while page 2 is showing.
+fn replace(
+    panel: &mut impl Panel,
+    pages: &[Vec<u8>],
+    now: &impl Fn() -> Result<Moment>,
+    clock: &impl Fn() -> Duration,
+    pause: &impl Fn(Duration),
+) -> Result<()> {
+    let [first, still, others @ ..] = pages else {
+        return Err(Error::other("Nothing to show"));
+    };
+    if pages.iter().any(|page| page.len() > BLOCK) {
+        return Err(Error::other("A page does not fit in its block"));
+    }
+    let gifs = gifs(&send(panel, "Read list", &Frame::read_table())?)?;
+    let at = |block, page: &Vec<u8>| Spot { block, bytes: page.len() };
+    load(panel, (gifs, 2), at(0, first), &[(0, first), (1, still)], now, clock, pause)?;
+    let look = Duration::from_secs(2);
+    pause(look);
+    for page in others {
+        switch(panel, (gifs, 2), at(1, still))?;
+        // Until it surely has stopped reading the other one.
+        pause(look);
+        clear(panel, (gifs, 1), at(1, still), pause)?;
+        write(panel, 0, page)?;
+        switch(panel, (gifs, 2), at(0, page))?;
+        pause(look);
+    }
+    Ok(())
+}
+
 /// Puts two still pages in the flash and switches between them. Then reads the
 /// list back. Returns the longest time a switch took.
 fn alternate(
@@ -230,15 +287,30 @@ fn play(
     Ok(closest)
 }
 
-/// Two still pages, which show 1 and 2.
+/// A still page with a number.
+fn page(size: Size, number: u16, last: u16) -> Result<Vec<u8>> {
+    let mut movie = Movie::new(size.width, size.height)
+        .ok_or_else(|| Error::other(format!("GIFs cannot have the size {size:?}")))?;
+    let start = movie.header(1, PER_SECOND).to_vec();
+    Ok([start, movie.frame(&counter(size, number, last)), movie.back()].concat())
+}
+
 fn two_pages(size: Size) -> Result<[Vec<u8>; 2]> {
-    let page = |number| -> Result<Vec<u8>> {
-        let mut movie = Movie::new(size.width, size.height)
-            .ok_or_else(|| Error::other(format!("GIFs cannot have the size {size:?}")))?;
-        let start = movie.header(1, PER_SECOND).to_vec();
-        Ok([start, movie.frame(&counter(size, number, 2)), movie.back()].concat())
-    };
-    Ok([page(1)?, page(2)?])
+    Ok([page(size, 1, 2)?, page(size, 2, 2)?])
+}
+
+/// Replaces all GIFs, then replaces one of them while the other is showing.
+pub fn erase_test(out: &mut impl Out) -> Result<()> {
+    on_screen(out, |panel, out| {
+        let size = read_size(panel)?;
+        let last = 2 + ERASES;
+        let pages = (1..=last).map(|number| page(size, number, last)).collect::<Result<Vec<_>>>()?;
+        let _ = writeln!(out, "Sending    two pages, then replacing the first {ERASES} times");
+        let start = std::time::Instant::now();
+        replace(panel, &pages, &Moment::now, &|| start.elapsed(), &std::thread::sleep)?;
+        let _ = writeln!(out, "Replaced   {ERASES} times, in {:.1} seconds overall", start.elapsed().as_secs_f32());
+        Ok(())
+    })
 }
 
 /// Opens the screen for one of the tests below.
@@ -485,6 +557,73 @@ mod tests {
         assert!(commands(&fake).ends_with(&[0x11, 0x11, 0x10, 0x15, 0x11]));
         let fake = Fake { forgets: true, ..self::fake() };
         assert!(turn(&fake).unwrap_err().to_string().contains("not what was sent"));
+    }
+
+    fn swap(fake: &Fake) -> Result<()> {
+        static PAGES: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
+        let pages = PAGES.get_or_init(|| (1..=5).map(|n| page(SIZE, n, 5).unwrap()).collect());
+        let pause = |time| fake.time.set(fake.time.get() + time);
+        let mut panel = fake;
+        replace(&mut panel, pages, &|| Ok(TIME), &|| fake.time.get(), &pause)
+    }
+
+    #[test]
+    fn only_what_is_not_showing_is_erased() {
+        let fake = fake();
+        swap(&fake).unwrap();
+        // Acts like a QK108: erases what the list covers, needs a session for it
+        // after the upload, and refuses to write twice.
+        let mut flash = vec![0xff; 2 * BLOCK];
+        let (mut list, mut showing, mut session, mut loaded) = ([0; 64], 0, false, false);
+        let (mut seen, mut erases) = (vec![], 0);
+        for (_, page) in fake.sent.borrow().iter() {
+            match page[1] {
+                0x10 => session = true,
+                0x11 => session = false,
+                0x15 if page[2] == 0 => list = *page,
+                0x18 => {
+                    let covered = usize::from(list[10]);
+                    assert_eq!(page[8], list[10]);
+                    if loaded {
+                        assert!(session && covered <= showing, "erased what is showing");
+                        erases += 1;
+                    }
+                    flash[..covered * BLOCK].fill(0xff);
+                }
+                0x19 => {
+                    let at = usize::from(page[2]) | usize::from(page[3]) << 8 | usize::from(page[4]) << 16;
+                    assert!(!loaded || (!session && at / BLOCK != showing));
+                    let spot = &mut flash[at..at + usize::from(page[5])];
+                    assert!(spot.iter().all(|&b| b == 0xff), "written twice");
+                    spot.copy_from_slice(&page[8..8 + usize::from(page[5])]);
+                }
+                0x1a => {
+                    loaded = true;
+                    showing = list[11].into();
+                    seen.push(crate::qgif::tests::play(&flash[showing * BLOCK..]).0[0].clone());
+                }
+                _ => (),
+            }
+        }
+        assert_eq!(erases, ERASES);
+        let wanted = [1, 2, 3, 2, 4, 2, 5].map(|n| crate::qgif::tests::play(&page(SIZE, n, 5).unwrap()).0[0].clone());
+        assert!(seen == wanted);
+        let sent = fake.sent.borrow();
+        assert!(sent.windows(2).all(|two| two[1].0 - two[0].0 < Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn a_failed_erase_ends_its_session_and_writes_nothing() {
+        // The first erase is that of the upload.
+        let fake = Fake { fails: Some((0x18, 1)), ..fake() };
+        assert!(swap(&fake).unwrap_err().to_string().contains("Erase"));
+        assert!(commands(&fake).ends_with(&[0x16, 0x18, 0x11]));
+        // Never what is showing, whatever is asked for.
+        for blocks in [0, 2, 200] {
+            let fake = self::fake();
+            assert!(clear(&mut &fake, (3, blocks), Spot { block: 1, bytes: 9 }, &|_| ()).is_err());
+            assert!(commands(&fake).is_empty());
+        }
     }
 
     #[test]

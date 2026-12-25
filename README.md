@@ -152,7 +152,8 @@ test picture. The other pictures may turn white. None of them can be saved.
 be saved. If the screen hangs, unplug USB and switch the battery off for 10 seconds.
 
 `gk68 if68-switch-test --write` puts two still pages there, 1 and 2, and switches between
-them. Same warnings as above.
+them. `gk68 if68-erase-test --write` replaces one page while the other is showing. Same
+warnings as above.
 
 `gk68-notify watch` shows desktop notifications on the screen. Name apps after it to
 show only those. `gk68-notify names` prints the names of apps as they notify. If several

@@ -604,8 +604,11 @@ counted without white or broken parts. Each frame was in flash at least 818 ms b
 its time. The corner colors are right.
 Also observed: `10`, the list, `11` and `1a` switch to another file in flash in 183 ms or
 less, with no download page. `14` then reads back the list as sent. During the upload
-itself garbage showed for a while, probably because the old GIF, whose flash was being
+itself garbage showed for a while (the owner does not mind), probably because the old GIF, whose flash was being
 rewritten, was still playing. Not proven.
+Between `10` and `11`, a list that covers only the first block followed by `18` erased
+that block while the file in the second one was showing and stayed whole. `19` then wrote
+the first block again. Three times in a row, no download page.
 From keyscreen (QK108, not seen here): byte 7 of a reply is 0f if refused, and the screen
 reads about 3 frames ahead.
 The format QGIF is described in src/qgif.rs.

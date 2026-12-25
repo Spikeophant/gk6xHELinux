@@ -90,6 +90,11 @@ fn main() -> Result<()> {
             screen::switch_test(&mut io::stdout())?;
             println!("Did it go 1 2 1 2 1 2 1 2, and was there a download page in between?");
         }
+        [cmd, flag] if cmd == "if68-erase-test" && flag == "--write" => {
+            println!("Press Fn+P now and watch. This replaces all GIFs on the screen.");
+            screen::erase_test(&mut io::stdout())?;
+            println!("Did it go 1 2 3 2 4 2 5, and was the 2 whole each time?");
+        }
         [cmd, path] if cmd == "if68-restore" => {
             let file = serde_json::from_slice(&fs::read(path)?)?;
             let mut dev = via::Device::open(&IF68)?;
@@ -450,7 +455,7 @@ fn main() -> Result<()> {
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
                  | keymap FILE [--layer 0-3] KEY=ACTION... \
-                 | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | if68-picture-test --write | if68-live-test --write | if68-switch-test --write | key-set KEY=ACTION... | key-restore FILE \
+                 | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | if68-picture-test --write | if68-live-test --write | if68-switch-test --write | if68-erase-test --write | key-set KEY=ACTION... | key-restore FILE \
                  | fn-test --write | fn-set [--mac] KEY=ACTION... | fn-restore FILE",
             ));
         }

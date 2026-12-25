@@ -16,7 +16,7 @@ use std::path::Path;
 use std::time::Duration;
 
 mod live;
-pub use live::{live_test, switch_test};
+pub use live::{erase_test, live_test, switch_test};
 
 /// The web tool repeats the request at this pace until the screen is there.
 const PACE: Duration = Duration::from_millis(400);

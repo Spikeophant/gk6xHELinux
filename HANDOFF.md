@@ -100,3 +100,8 @@ QK108 only), then clock, load and messages on it.
 1 2 1 2 1 2 1 2 with nothing in between, 183 ms at most, and with the right colors.
 Only during the upload at the start did garbage show. Now
 erasing used blocks between `10` and `11` is the last unknown for a page that keeps running.
+
+`gk68 if68-erase-test --write` passed live on 2026-12-24: page 1 is replaced 3 times while page 2
+shows, with `10`, a list that covers only block 0, `18`, `11`, then `19`. It went
+1 2 3 2 4 2 5 and the 2 stayed whole. Garbage shows only during the first upload, which
+the owner likes. Next is the page that keeps running, with clock, load and messages.
