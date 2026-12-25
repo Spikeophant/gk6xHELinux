@@ -178,9 +178,9 @@ or after 15 minutes. The one before it then shows again, if still open.
 The live page steps aside when another project program needs the IF68. Only one
 `page` or `watch` can run at a time.
 
-For notifications at login, install the user service. The checked-in service
-runs `watch`. To use the live page, change its `ExecStart` to
-`%h/.local/bin/gk68-notify page` in a user service override.
+To start the live page at login, install the user service. For `watch` instead,
+change its `ExecStart` to `%h/.local/bin/gk68-notify watch` in a user service
+override.
 
 ```fish
 install -Dm 0644 gk68-notify.service ~/.config/systemd/user/gk68-notify.service
