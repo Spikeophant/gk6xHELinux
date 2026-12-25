@@ -21,6 +21,7 @@ pub mod screen;
 pub mod semitek;
 pub mod snapshot;
 pub mod theme;
+pub mod ut472;
 pub mod via;
 use serde_json::{Value, json};
 use std::ffi::{CString, c_char, c_int, c_void};

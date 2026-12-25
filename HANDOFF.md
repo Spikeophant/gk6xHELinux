@@ -39,10 +39,14 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   `semitek-layer FILE --write` does keys, Fn and macros together, and all of it works
   (the owner, 2026-12-25). See
   layers/gk64-example.json.
-- GK64 in the window (gui/src/gk64.rs): layer 3 and the key counters. No new opcodes. Not run
-  live yet. src/semitek/layer.rs remembers what was stored, for all front ends. It forgets
+- GK64 in the window (gui/src/gk64.rs): layer 3 and the key counters. No new opcodes. Apply,
+  the phrase and Undo work (the owner, 2026-12-25). src/semitek/layer.rs remembers what was stored, for all front ends. It forgets
   before the first erase, and stays empty if undoing fails too. It does not tell two GK64s
   apart, and does not notice changes by other software. Next: the 40% and the Keychron over VIA.
+- Keyhive UT47.2 (a103:0472, QMK/VIA, src/ut472.rs): `ut472-read` works live since 2026-12-25.
+  VIA 9, stock keys. Its special keys are numbered as in QMK 0.13 to 0.17 with VIA_ENABLE, see
+  `modern` in src/via.rs. live_via refuses to write to it (Board::old). Next: write keys and
+  rgblight with the old numbers, then the window. Right layer key + left Ctrl is its bootloader.
 
 ## Ideas from the owner, 2026-12-25
 One service for every board that has something to show: the IF68 page as now, live

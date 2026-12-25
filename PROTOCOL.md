@@ -735,3 +735,18 @@ Other people's findings, not confirmed here:
 
 The keyboard can also send 0b (layer changed), 15 04 and 18 (keys pressed) by itself.
 Those with keys are skipped and never shown.
+
+## Keyhive UT47.2 (a103:0472), VIA 9
+
+Observed on 2026-12-25 with `ut472-read`: interface 01 has the same report descriptor as
+the IF68. 01 answers version 9. 02 04 (firmware version) is refused with ff, since QMK
+has it from VIA 11 on (0.19). 11 says 4 layers, and 12 reads them, 4 rows of 12.
+
+- Lighting: 08 with 80 brightness, 81 effect, 82 speed, 83 hue and saturation. The value
+  starts at byte 2 (via.c of QMK 0.14.0). It answered 255, 7, 0 and 0/255.
+- Keycodes are those of quantum_keycodes.h in QMK 0.13.0 to 0.17.0 with VIA_ENABLE, where
+  MI_VEL_1 is the same as MI_VEL_0 and mouse keys start at f0. All special keys of the stock
+  layout agree: 5102 and 5101 hold a layer, 5cc2 is light on/off, 5cd9 Shift/Enter, 5c00
+  the bootloader. Versions up to 0.12.0 do not agree.
+- By that list 5cde is EEPROM_RESET. Not seen on the board, so 5cda to 5cdf are all avoided.
+- Not tried: any write.

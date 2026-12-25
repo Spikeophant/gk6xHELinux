@@ -23,6 +23,8 @@ const TIMEOUT: Duration = Duration::from_millis(1000);
 /// What differs between VIA keyboards.
 pub struct Board {
     pub usb: Usb,
+    /// File name for taking turns on it.
+    pub lock: &'static str,
     pub rows: u8,
     pub cols: u8,
     /// Matrix places in the order they sit on the board, row by row.
@@ -30,7 +32,10 @@ pub struct Board {
     /// Width and the space in front, in key units, where not 1 and 0.
     pub shapes: &'static [((u8, u8), f32, f32)],
     /// The knob press, one of the keys.
-    pub knob: (u8, u8),
+    pub knob: Option<(u8, u8)>,
+    /// Has VIA 9 of QMK 0.13 to 0.17, which numbers special keys differently, and
+    /// QMK's rgblight. Others have VIA 11 or later and rgb_matrix.
+    pub old: bool,
     pub layers: &'static [&'static str],
     /// How many of them, from the first, are for typing.
     pub typing_layers: u8,
@@ -51,6 +56,14 @@ impl Board {
     pub fn shape(&self, at: (u8, u8)) -> (f32, f32) {
         let found = self.shapes.iter().find(|shape| shape.0 == at);
         found.map_or((1.0, 0.0), |&(_, width, gap)| (width, gap))
+    }
+
+    /// A keycode of this keyboard in words.
+    pub fn name(&self, code: u16) -> String {
+        match if self.old { modern(code) } else { Some(code) } {
+            Some(code) => keycode(code, self.custom),
+            None => format!("0x{code:04x}"),
+        }
     }
 }
 
@@ -78,6 +91,8 @@ enum Kind {
     Keys { offset: u16, len: u8 },
     Knob { layer: u8, clockwise: bool },
     Light(Light),
+    /// The same before VIA 11, for rgblight.
+    OldLight(Light),
 }
 
 impl Read {
@@ -87,6 +102,7 @@ impl Read {
             Kind::Protocol => ([0x01, 0, 0, 0], 1),
             Kind::Firmware => ([0x02, 4, 0, 0], 2),
             Kind::Light(light) => ([0x08, 3, light as u8, 0], 3),
+            Kind::OldLight(light) => ([0x08, 0x7f + light as u8, 0, 0], 2),
             Kind::Layers => ([0x11, 0, 0, 0], 1),
             Kind::Keys { offset, len } => {
                 let [high, low] = offset.to_be_bytes();
@@ -145,7 +161,7 @@ impl Drop for Device {
 impl Device {
     pub fn open(board: &Board) -> Result<Self> {
         // A message on the screen takes up to about 12 seconds.
-        let turn = take_turn(&state_dir()?.join("if68.lock"), Duration::from_secs(15))?;
+        let turn = take_turn(&state_dir()?.join(board.lock), Duration::from_secs(15))?;
         Self::open_usb(&board.usb, Some(turn))
     }
 
@@ -291,14 +307,27 @@ fn knob(dev: &mut impl Link, count: u8) -> Result<Vec<[u16; 2]>> {
 }
 
 pub(crate) fn read_lighting(dev: &mut impl Link) -> Result<Lighting> {
-    let mut get = |light| dev.read(Read(Kind::Light(light)));
-    let color = get(Light::Color)?;
+    lighting(|light| {
+        let reply = dev.read(Read(Kind::Light(light)))?;
+        Ok([reply[3], reply[4]])
+    })
+}
+
+fn read_old_lighting(dev: &mut impl Link) -> Result<Lighting> {
+    lighting(|light| {
+        let reply = dev.read(Read(Kind::OldLight(light)))?;
+        Ok([reply[2], reply[3]])
+    })
+}
+
+fn lighting(mut get: impl FnMut(Light) -> Result<[u8; 2]>) -> Result<Lighting> {
+    let [hue, saturation] = get(Light::Color)?;
     Ok(Lighting {
-        brightness: get(Light::Brightness)?[3],
-        effect: get(Light::Effect)?[3],
-        speed: get(Light::Speed)?[3],
-        hue: color[3],
-        saturation: color[4],
+        brightness: get(Light::Brightness)?[0],
+        effect: get(Light::Effect)?[0],
+        speed: get(Light::Speed)?[0],
+        hue,
+        saturation,
     })
 }
 
@@ -310,8 +339,18 @@ pub fn read(dev: &mut impl Link, board: &Board) -> Result<State> {
     if !(9..=13).contains(&protocol) {
         return Err(Error::other(format!("Unknown VIA protocol version {protocol}")));
     }
-    let reply = dev.read(Read(Kind::Firmware))?;
-    let firmware = u32::from_be_bytes([reply[2], reply[3], reply[4], reply[5]]);
+    if board.old && protocol != 9 {
+        return Err(Error::other(format!(
+            "This {} has VIA {protocol} and not 9, so its keys may be numbered differently", board.usb.name
+        )));
+    }
+    // Older ones do not know the question.
+    let firmware = if protocol < 11 {
+        0
+    } else {
+        let reply = dev.read(Read(Kind::Firmware))?;
+        u32::from_be_bytes([reply[2], reply[3], reply[4], reply[5]])
+    };
     let count = dev.read(Read(Kind::Layers))?[1];
     if !(1..=32).contains(&count) {
         return Err(Error::other(format!("Unexpected number of layers: {count}")));
@@ -324,12 +363,42 @@ pub fn read(dev: &mut impl Link, board: &Board) -> Result<State> {
         protocol,
         firmware,
         layers: keys,
-        knob: knob(dev, count).map_err(|e| e.to_string()),
-        lighting: if protocol < 11 {
+        knob: match board.knob {
+            Some(_) => knob(dev, count).map_err(|e| e.to_string()),
+            None => Err("There is no knob".into()),
+        },
+        lighting: if board.old {
+            read_old_lighting(dev).map_err(|e| e.to_string())
+        } else if protocol < 11 {
             Err("This firmware is too old to tell".into())
         } else {
             read_lighting(dev).map_err(|e| e.to_string())
         },
+    })
+}
+
+/// The number a key of QMK 0.13 to 0.17 with VIA has today. None if not known here.
+/// From quantum_keycodes.h and keycode.h of 0.13.0. The stock keys of a UT47.2 agree.
+fn modern(old: u16) -> Option<u16> {
+    let n = old & 0xff;
+    Some(match old {
+        // Up, down, left, right. Five buttons. The wheel.
+        0xf0..=0xf3 => 0xcd + (old - 0xf0),
+        0xf4..=0xf8 => 0xd1 + (old - 0xf4),
+        0xf9..=0xfc => 0xd9 + (old - 0xf9),
+        0..=0xe7 | 0x0100..=0x1fff | 0x4000..=0x4fff => old,
+        0x5010..=0x501f => 0x5200 + (n & 15),
+        0x5100..=0x511f => 0x5220 + n,
+        0x5200..=0x521f => 0x5240 + n,
+        0x5300..=0x531f => 0x5260 + n,
+        0x5400..=0x541f => 0x5280 + n,
+        0x5800..=0x581f => 0x52c0 + n,
+        0x5c00 => 0x7c00,
+        0x5c14 => 0x7013,
+        0x5c16 => 0x7c16,
+        0x5cc2..=0x5ccc => 0x7820 + (old - 0x5cc2),
+        0x5cd9 => 0x7c1e,
+        _ => return None,
     })
 }
 
@@ -348,6 +417,12 @@ pub fn keycode(code: u16, custom: &[&str]) -> String {
             "Fast forward", "Rewind", "Screen brighter", "Screen dimmer", "Control panel",
             "Assistant", "Mission Control", "Launchpad",
         ][usize::from(low - 0xa5)]
+        .into(),
+        0xcd..=0xdc => [
+            "Mouse up", "Mouse down", "Mouse left", "Mouse right", "Left click", "Right click",
+            "Middle click", "Mouse 4", "Mouse 5", "Mouse 6", "Mouse 7", "Mouse 8", "Wheel up",
+            "Wheel down", "Wheel left", "Wheel right",
+        ][usize::from(low - 0xcd)]
         .into(),
         0x0100..=0x1fff => {
             let names = ["Ctrl", "Shift", "Alt", "Super"];
@@ -383,6 +458,7 @@ pub fn keycode(code: u16, custom: &[&str]) -> String {
         0x7c00 => "BOOTLOADER".into(),
         0x7c03 => "CLEAR EEPROM".into(),
         0x7c16 => "Esc/Grave".into(),
+        0x7c1e => "Shift / Enter".into(),
         0x7e00..=0x7e3f if usize::from(low) < custom.len() => custom[usize::from(low)].into(),
         _ => format!("0x{code:04x}"),
     }
@@ -401,7 +477,10 @@ pub fn render(state: &State, board: &Board) -> String {
         }
         Err(e) => out += &format!("Lighting: {e}\n"),
     }
-    if let Err(e) = &state.knob {
+    if *protocol < 12 && !board.old {
+        out += "This firmware may number other keys than letters differently, so their names here may be wrong\n";
+    }
+    if let (Err(e), Some(_)) = (&state.knob, board.knob) {
         out += &format!("Knob turning: {e}\n");
     }
     for (n, layer) in state.layers.iter().enumerate() {
@@ -415,10 +494,10 @@ pub fn render(state: &State, board: &Board) -> String {
             continue;
         }
         for row in board.keys {
-            let names: Vec<_> = row.iter().map(|key| keycode(at(key), board.custom)).collect();
+            let names: Vec<_> = row.iter().map(|key| board.name(at(key))).collect();
             out += &format!("  {}\n", names.join(" | "));
         }
-        if let Some([left, right]) = turns.map(|t| t.map(|code| keycode(code, board.custom))) {
+        if let Some([left, right]) = turns.map(|t| t.map(|code| board.name(code))) {
             out += &format!("  Knob left: {left}, right: {right}\n");
         }
     }
@@ -464,6 +543,11 @@ mod tests {
             match b[0] {
                 0x01 => b[1..3].copy_from_slice(&self.protocol.to_be_bytes()),
                 0x02 => b[2..6].copy_from_slice(&[0, 0, 1, 2]),
+                // One less than what follows, to tell them from the others.
+                0x08 if b[1] >= 0x80 => {
+                    let value = [[79, 0], [5, 0], [2, 0], [6, 8]][usize::from(b[1]) - 0x80];
+                    b[2..4].copy_from_slice(&value);
+                }
                 0x08 => {
                     let value = [[80, 0], [24, 0], [128, 0], [7, 9]][usize::from(b[2]) - 1];
                     b[3..5].copy_from_slice(&value);
@@ -499,6 +583,39 @@ mod tests {
         let text = render(&state, &IF68);
         assert!(text.contains("raindrops (effect 24)") && text.contains("None | Q | None"));
         assert!(text.contains("Knob left: Volume down, right: Volume up"), "{text}");
+    }
+
+    #[test]
+    fn an_old_keyboard() {
+        use crate::ut472::UT472;
+        let state = read(&mut Sim { protocol: 9, ..sim() }, &UT472).unwrap();
+        // The simulated one would have told about a knob.
+        assert!(state.knob.is_err() && state.firmware == 0);
+        assert!(state.layers.len() == 4 && state.layers.iter().all(|layer| layer.len() == 48));
+        let lighting = Lighting { brightness: 79, effect: 5, speed: 2, hue: 6, saturation: 8 };
+        assert_eq!(state.lighting, Ok(lighting));
+        assert!(!render(&state, &UT472).contains("Knob"));
+        // Another firmware may have other numbers.
+        assert!(read(&mut sim(), &UT472).is_err());
+    }
+
+    #[test]
+    fn old_keycodes() {
+        use crate::ut472::UT472;
+        // What a stock UT47.2 held on 2026-12-25, and what QMK's layout has there.
+        for (code, name) in [
+            (0x0014, "Q"), (0x432b, "Layer 3 / Tab"), (0x0235, "Shift+Grave"), (0x5cd9, "Shift / Enter"),
+            (0x5102, "Hold layer 2"), (0x5cc2, "Light on/off"), (0x5cc3, "Next effect"),
+            (0x5cc9, "Light brighter"), (0x5cca, "Light dimmer"), (0x5c00, "BOOTLOADER"),
+            (0xf0, "Mouse up"), (0xf1, "Mouse down"), (0xf2, "Mouse left"), (0xf3, "Mouse right"),
+        ] {
+            assert_eq!(UT472.name(code), name);
+        }
+        // Today's numbers mean something else there, or nothing.
+        for code in [0x5220, 0x5cde, 0x7820, 0x7c00] {
+            assert_eq!(UT472.name(code), format!("0x{code:04x}"));
+        }
+        assert_eq!((IF68.name(0x7c00), IF68.name(0x5102)), ("BOOTLOADER".into(), "0x5102".into()));
     }
 
     #[test]

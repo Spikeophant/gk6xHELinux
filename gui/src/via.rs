@@ -187,7 +187,7 @@ fn layer_name(n: usize) -> String {
 /// A key goes by what it sends now. One that sends nothing goes by its place.
 fn spot_name(state: &State, spot: Spot) -> String {
     let (layer, what) = match spot {
-        Spot::Key { layer, row, col } if (row, col) == IF68.knob => (layer, "Knob press".into()),
+        Spot::Key { layer, row, col } if Some((row, col)) == IF68.knob => (layer, "Knob press".into()),
         Spot::Key { layer, row, col } => {
             let codes = [Some(spot), Some(Spot::Key { layer: 0, row, col })];
             let code = codes.into_iter().flatten().filter_map(|s| held(state, s)).find(|&code| code > 1);
@@ -299,7 +299,7 @@ fn keys<'a>(app: &App, state: &State, layer: usize, room: Size) -> Element<'a, M
             } else {
                 (EDGE, 1.0)
             };
-            let round = at == IF68.knob;
+            let round = Some(at) == IF68.knob;
             let label = board::short(&name(code));
             let cap = button(text(label).size(board::letters(scale)).color(ink).center().width(Fill).height(Fill))
                 .padding(1)
@@ -370,7 +370,7 @@ fn knob<'a>(app: &App, state: &State, layer: usize) -> Element<'a, Message> {
     card(
         column![heading("Knob")]
             .push(turn("Left", Place::Turn { clockwise: false }))
-            .push(turn("Press", Place::Key(IF68.knob)))
+            .push(IF68.knob.map(|at| turn("Press", Place::Key(at))))
             .push(turn("Right", Place::Turn { clockwise: true }))
             .push(error),
     )

@@ -141,6 +141,10 @@ impl Change {
 /// The key and knob requests that turn one state into another. An error if the
 /// states differ somewhere that may not be written.
 fn assignments(board: &Board, from: &State, to: &State) -> Result<Vec<Write>> {
+    // Today's numbers would do something else there, up to starting the bootloader.
+    if board.old {
+        return Err(Error::other(format!("Nothing can be written to the {} yet", board.usb.name)));
+    }
     let shape = |s: &State| (s.layers.len(), s.knob.as_ref().map(Vec::len).ok());
     if shape(from) != shape(to) {
         return Err(Error::other("These settings are from a different keyboard"));
@@ -762,5 +766,13 @@ mod tests {
         old.layers[0][1] = 0x2c;
         new.layers[0][1] = 0;
         assert_eq!(must_type(&IF68, &old, &new).unwrap(), Some("yes"));
+    }
+
+    #[test]
+    fn old_keyboards_are_refused() {
+        let old = read(&mut sim(), &IF68).unwrap();
+        assert!(assignments(&IF68, &old, &old).is_ok());
+        let error = assignments(&crate::ut472::UT472, &old, &old).err().unwrap();
+        assert!(error.to_string().contains("yet"));
     }
 }

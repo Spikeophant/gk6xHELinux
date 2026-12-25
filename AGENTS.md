@@ -51,6 +51,8 @@ with evidence, distinguishing vendor code from actual wired observations.
   the screen, at their own risk, but not flashing. The owner runs live writes.
   Never send VIA 0a (EEPROM reset), 0b (bootloader), 06 or 10 (resets), and never
   assign its LVGL_BOOT, RESET_BOOT, LVGL_OPEN or U_EE_CLR keys.
+- Keyhive UT47.2 (src/ut472.rs): only reads so far. Never assign 5c00 (bootloader) or
+  5cda to 5cdf (the EEPROM reset is there) in its old numbering.
 - IF68 screen (src/screen.rs): aa e2 (ask) and aa e0 (open) worked live on
   2026-12-24. aa 10, 17 and 11 set its clock, which passed live too. The owner allowed
   replacing its pictures and GIFs without a backup on 2026-12-24, and does not

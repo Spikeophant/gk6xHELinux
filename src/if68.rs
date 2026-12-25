@@ -12,6 +12,7 @@ pub const IF68: Board = Board {
         interface: "01",
         descriptor: DESC,
     },
+    lock: "if68.lock",
     rows: 5,
     cols: 16,
     keys: &[
@@ -42,7 +43,8 @@ pub const IF68: Board = Board {
         ((4, 0), 1.25, 0.0), ((4, 1), 1.25, 0.0), ((4, 2), 1.25, 0.0), ((4, 5), 6.25, 0.0),
         ((4, 9), 1.25, 0.0), ((4, 10), 1.25, 0.0), ((4, 13), 1.0, 0.5),
     ],
-    knob: (4, 7),
+    knob: Some((4, 7)),
+    old: false,
     // Fn+A goes to layer 0 and Fn+S to layer 1. Their Fn keys hold 2 and 3.
     layers: &["Windows", "Mac", "Fn (Windows)", "Fn (Mac)"],
     typing_layers: 2,
@@ -91,7 +93,7 @@ mod tests {
         keys.sort();
         keys.dedup();
         assert_eq!(keys.len(), 64);
-        assert!(keys.contains(&IF68.knob));
+        assert!(IF68.knob.is_some_and(|knob| keys.contains(&knob)));
         assert!(IF68.shapes.iter().all(|(at, ..)| keys.contains(at)));
         for (code, name) in [(IF68.reset, "RESET KEYBOARD"), (0x7e14, "SCREEN BOOT"), (0x7e15, "SCREEN RESET")] {
             assert_eq!(crate::via::keycode(code, IF68.custom), name);
