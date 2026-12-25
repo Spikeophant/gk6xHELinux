@@ -662,14 +662,15 @@ least every 200 ms, and 0b 01 to go back.
   once. In one of them 17 01 had no answer either, nor in the probe that also read
   01 09 (0e08000000000000). Whether the 0c first or a keyboard that was awake made
   the difference is not known.
-- The lights by eye, the colors, typing meanwhile and the return of the old
-  lighting are not confirmed yet.
+- The owner watched the last run: only Escape lit, so it is light 0 here. The saved
+  reactive lighting did not react meanwhile and came back by itself after 0b 01.
+  Not reported: the exact color, and whether keys still type on the driver layer.
 
 Other people's findings, not confirmed here:
 - [GK64-RGB](https://github.com/BrianLima/GK64-RGB) (GPL, facts only, do not copy), GK64
   model 655491084: the keyboard drops commands that overlap and can ignore the driver
   layer right after it wakes up, so it tries up to 8 times. The layer lapses about 2 s
-  after the last ping. There Escape is light 22, one row further than the layouts below.
+  after the last ping. There Escape is light 22, not 0 as here.
 - [signalrgb-skyloong-sk61](https://github.com/pablosuarez999/signalrgb-skyloong-sk61)
   (MIT): 17 01 with effect, sub effect, brightness 0 to 20, speed, direction, R G B, and
   a mask of what to change. f0 01 is live colors. 16 01 and 16 02 set the driver
