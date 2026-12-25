@@ -4,6 +4,9 @@
 use super::*;
 use crate::qgif::Movie;
 
+mod stream;
+pub use stream::{Ended, Next, stream};
+
 const PER_SECOND: u8 = 10;
 const FRAME: Duration = Duration::from_millis(1000 / PER_SECOND as u64);
 /// Frames are sent this long before they show. The QK108 reads about 3 ahead.
@@ -16,6 +19,18 @@ const ERASES: u16 = 3;
 /// An erase of more than about 5 seconds froze the QK108. Yunzii allows half a
 /// second for each block.
 const MOST_BLOCKS: usize = 8;
+/// How many blocks with data are erased at once. The live tests had up to 5.
+const STEP: u8 = 5;
+
+/// Erases always begin at the first block, so these grow up to all of them.
+fn steps(blocks: u8) -> impl Iterator<Item = u8> {
+    (1..=blocks.div_ceil(STEP)).map(move |n| (n * STEP).min(blocks))
+}
+
+/// The wait of Yunzii's tool for each block that may have had data.
+fn erase_time(blocks: u8) -> Duration {
+    Duration::from_millis(500) * blocks.min(STEP).into()
+}
 
 /// Where a file is in the flash.
 #[derive(Clone, Copy, Debug)]
@@ -143,11 +158,13 @@ fn load(
     pause: &impl Fn(Duration),
 ) -> Result<Duration> {
     let mut fill = || {
-        for frame in Frame::table(gifs, blocks, shown) {
-            send(panel, "List", &frame)?;
+        for blocks in steps(blocks) {
+            for frame in Frame::table(gifs, blocks, shown) {
+                send(panel, "List", &frame)?;
+            }
+            send(panel, "Erase", &Frame::erase_gifs(blocks))?;
+            pause(erase_time(blocks));
         }
-        send(panel, "Erase", &Frame::erase_gifs(blocks))?;
-        pause(Duration::from_millis(500) * blocks.into());
         files.iter().try_for_each(|&(block, data)| write(panel, usize::from(block) * BLOCK, data))
     };
     let filled = fill();
@@ -178,8 +195,8 @@ fn clear(
     shown: Spot,
     pause: &impl Fn(Duration),
 ) -> Result<()> {
-    if blocks == 0 || blocks > shown.block || usize::from(blocks) > MOST_BLOCKS {
-        return Err(Error::other("This would erase what is showing, or too much at once"));
+    if blocks == 0 || blocks > shown.block {
+        return Err(Error::other("This would erase what is showing"));
     }
     let erased = send(panel, "Begin", &Frame::begin()).and_then(|_| {
         for frame in Frame::table(gifs, blocks, shown) {
@@ -187,7 +204,7 @@ fn clear(
         }
         // Outside of begin and end this froze a QK108.
         send(panel, "Erase", &Frame::erase_gifs(blocks))?;
-        pause(Duration::from_millis(500) * blocks.into());
+        pause(erase_time(blocks));
         Ok(())
     });
     let end = send(panel, "End", &Frame::end());

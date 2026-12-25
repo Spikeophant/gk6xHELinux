@@ -1,9 +1,11 @@
 //! Shows messages on the screen of the Yunzii IF68.
 mod card;
+mod page;
 mod watch;
 
 use card::{Message, draw, fonts};
-use gk68::screen::{Size, show_picture};
+use gk68::screen::{Ended, Size, show_picture, stream};
+use page::Page;
 use std::ffi::c_int;
 use std::io::{self, Error, Write};
 
@@ -20,6 +22,12 @@ fn finish_what_is_started() {
         signal(2, 1);
         signal(15, 1);
     }
+}
+
+fn save(file: &str, size: Size, pixels: &[gk68::theme::Rgb]) -> io::Result<()> {
+    let mut out = std::fs::File::create_new(file)?;
+    write!(out, "P6 {} {} 255\n", size.width, size.height)?;
+    out.write_all(pixels.as_flattened())
 }
 
 fn main() -> io::Result<()> {
@@ -52,6 +60,36 @@ fn main() -> io::Result<()> {
                 Some(_) => Err(Error::other(format!("busctl failed: {status}"))),
             }
         }
+        ["page", ref apps @ ..] => {
+            // Drawing before the screen is opened, since finding fonts takes a moment.
+            let fonts = fonts();
+            let (mut busctl, messages) = watch::listen()?;
+            finish_what_is_started();
+            println!("Showing a page on the GIF page of the screen, Fn+P. Ctrl+C ends this.");
+            let mut page = Page::new(fonts, messages, apps);
+            let mut last = String::new();
+            while !page.over() {
+                let wait = match stream(|size| page.next(size), &mut io::sink()) {
+                    Ok(Ended::Stopped) => break,
+                    // Long enough for the other program to begin.
+                    Ok(Ended::Wanted) => 3,
+                    Err(e) => {
+                        // The same again and again would fill the log.
+                        if e.to_string() != last {
+                            last = e.to_string();
+                            println!("Trying again every 10 seconds: {last}");
+                        }
+                        10
+                    }
+                };
+                page.wait(std::time::Duration::from_secs(wait));
+            }
+            let status = busctl.wait()?;
+            match status.code() {
+                None | Some(0) => Ok(()),
+                Some(_) => Err(Error::other(format!("busctl failed: {status}"))),
+            }
+        }
         ["names"] => {
             println!("Names of apps that notify, for watch. Ctrl+C ends this.");
             let (_busctl, messages) = watch::listen()?;
@@ -60,13 +98,14 @@ fn main() -> io::Result<()> {
         }
         ["preview", file, app, title, body] => {
             let size = Size { width: 200, height: 480 };
-            let pixels = draw(&mut fonts(), &message(app, title, body), size);
-            let mut out = std::fs::File::create_new(file)?;
-            write!(out, "P6 {} {} 255\n", size.width, size.height)?;
-            out.write_all(pixels.as_flattened())
+            save(file, size, &draw(&mut fonts(), &message(app, title, body), size))
+        }
+        ["preview-page", file, app, title, body] => {
+            let size = Size { width: 200, height: 480 };
+            save(file, size, &page::sample(&mut fonts(), &message(app, title, body), size)?)
         }
         _ => Err(Error::other(
-            "Usage: gk68-notify watch [APP...] | names | send APP TITLE BODY | preview NEW_FILE.ppm APP TITLE BODY",
+            "Usage: gk68-notify page [APP...] | watch [APP...] | names | send APP TITLE BODY | preview NEW_FILE.ppm APP TITLE BODY | preview-page NEW_FILE.ppm APP TITLE BODY",
         )),
     }
 }

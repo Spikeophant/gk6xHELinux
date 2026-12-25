@@ -105,3 +105,12 @@ erasing used blocks between `10` and `11` is the last unknown for a page that ke
 shows, with `10`, a list that covers only block 0, `18`, `11`, then `19`. It went
 1 2 3 2 4 2 5 and the 2 stayed whole. Garbage shows only during the first upload, which
 the owner likes. Next is the page that keeps running, with clock, load and messages.
+
+`gk68-notify page` ran live on 2026-12-24 and the owner loves it (src/screen/live/stream.rs,
+notify/src/page.rs). 2 frames
+per second, 5 ahead, so about 2.5 s behind. Blocks 0 to 5 play, 6 to 17 take a still copy
+each time those are full, about every 2 minutes. Not reported yet: whether the change of
+blocks every 2 minutes is clean, whether it steps aside for the window, the still copy after
+Ctrl+C, and running for hours, which has erases of up to 17 blocks in steps of 5. Then the
+service can run `page` instead of `watch`. Programs that wait for the IF68 hold a lock on
+if68.want, which makes the page step aside.

@@ -274,10 +274,12 @@ fn state_dir() -> Result<PathBuf> {
 }
 
 /// Waits until no other program of ours uses the keyboard. Others, such as a
-/// browser, do not know about this. Dropping the file gives it back.
+/// browser, do not know about this. Dropping the file gives it back. While it
+/// waits, the one that has it can see so with `waits`.
 fn take_turn(path: &std::path::Path, wait: Duration) -> Result<fs::File> {
     let file = OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(path)?;
     let end = std::time::Instant::now() + wait;
+    let mut sign = None;
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(file),
@@ -285,9 +287,31 @@ fn take_turn(path: &std::path::Path, wait: Duration) -> Result<fs::File> {
             Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() >= end => {
                 return Err(io::Error::other("Another gk68 program is using the keyboard"));
             }
-            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
+            Err(fs::TryLockError::WouldBlock) => {
+                if sign.is_none() {
+                    let file = open_sign(path)?;
+                    file.lock_shared()?;
+                    sign = Some(file);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
         }
     }
+}
+
+/// Everyone who waits for a turn holds a lock on this file.
+fn open_sign(path: &std::path::Path) -> Result<fs::File> {
+    let path = path.with_extension("want");
+    OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(path)
+}
+
+fn waits(path: &std::path::Path) -> bool {
+    open_sign(path).is_ok_and(|sign| matches!(sign.try_lock(), Err(fs::TryLockError::WouldBlock)))
+}
+
+/// Whether another program of ours waits for the IF68.
+fn is_wanted() -> bool {
+    state_dir().is_ok_and(|dir| waits(&dir.join("if68.lock")))
 }
 
 pub fn backup_path(prefix: &str) -> Result<String> {
@@ -317,9 +341,16 @@ mod tests {
         let first = take_turn(&path, Duration::ZERO).unwrap();
         assert!(take_turn(&path, Duration::from_millis(60)).is_err());
         let other = path.clone();
+        assert!(!waits(&path), "nobody waits any more");
         let waiting = std::thread::spawn(move || take_turn(&other, Duration::from_secs(10)).is_ok());
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !waits(&path) {
+            assert!(std::time::Instant::now() < end, "the wait cannot be seen");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         drop(first);
-        assert!(waiting.join().unwrap());
+        assert!(waiting.join().unwrap() && !waits(&path));
+        fs::remove_file(path.with_extension("want")).unwrap();
         fs::remove_file(path).unwrap();
     }
 

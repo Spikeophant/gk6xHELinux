@@ -155,6 +155,12 @@ be saved. If the screen hangs, unplug USB and switch the battery off for 10 seco
 them. `gk68 if68-erase-test --write` replaces one page while the other is showing. Same
 warnings as above.
 
+`gk68-notify page` keeps a page on the GIF page of the screen (Fn+P): time, processor and
+memory load, and the latest notification. Name apps after it to show only those. It
+replaces all GIFs. When another command or the window needs the IF68, it leaves a still
+copy and comes back after. `gk68-notify preview-page NEW_FILE.ppm APP TITLE BODY` draws it
+to a file. Run either this or `watch`, not both.
+
 `gk68-notify watch` shows desktop notifications on the screen. Name apps after it to
 show only those. `gk68-notify names` prints the names of apps as they notify. If several
 arrive during an upload, only the newest is shown. To start it at login:

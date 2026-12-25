@@ -1,14 +1,15 @@
 //! Draws a message for the screen of the IF68. The background is white, because
-//! only what is not white has to be sent, and sending is slow.
+//! only what is not white has to be sent, and sending is slow. The live page in
+//! page.rs draws with the same tools, but on a dark background.
 use cosmic_text::{Attrs, Buffer, Color, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use gk68::screen::Size;
 use gk68::theme::Rgb;
 
-const MARGIN: i32 = 12;
+pub const MARGIN: i32 = 12;
 const WHITE: Rgb = [255; 3];
 // CyberPastel: purple-main, and the background color for the text.
-const PURPLE: Rgb = [0x78, 0x50, 0xdc];
-const INK: Rgb = [0x1a, 0x1a, 0x2e];
+pub const PURPLE: Rgb = [0x78, 0x50, 0xdc];
+pub const INK: Rgb = [0x1a, 0x1a, 0x2e];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
@@ -18,7 +19,7 @@ pub struct Message {
 }
 
 /// Keeps a long message from taking long to lay out. The screen holds less.
-fn tidy(text: &str) -> String {
+pub fn tidy(text: &str) -> String {
     let clean = |c: char| if c.is_control() && c != '\n' { ' ' } else { c };
     text.trim().chars().take(600).map(clean).collect()
 }
@@ -38,14 +39,14 @@ pub fn fonts() -> FontSystem {
     fonts
 }
 
-struct Canvas {
-    size: Size,
-    pixels: Vec<Rgb>,
+pub struct Canvas {
+    pub size: Size,
+    pub pixels: Vec<Rgb>,
 }
 
 impl Canvas {
     /// Mixes a color in. Anything outside the margins is left out.
-    fn dot(&mut self, x: i32, y: i32, color: Rgb, alpha: u8) {
+    pub fn dot(&mut self, x: i32, y: i32, color: Rgb, alpha: u8) {
         let (width, height) = (i32::from(self.size.width), i32::from(self.size.height));
         if !(MARGIN..width - MARGIN).contains(&x) || !(MARGIN..height - MARGIN).contains(&y) {
             return;
@@ -58,7 +59,7 @@ impl Canvas {
     }
 
     /// Returns where the text ends.
-    fn text(&mut self, fonts: &mut FontSystem, text: &str, top: i32, size: f32, bold: bool, color: Rgb) -> i32 {
+    pub fn text(&mut self, fonts: &mut FontSystem, text: &str, top: i32, size: f32, bold: bool, color: Rgb) -> i32 {
         if text.is_empty() {
             return top;
         }
