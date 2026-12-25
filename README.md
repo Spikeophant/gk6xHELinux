@@ -137,6 +137,13 @@ as they are. Close VIA in the browser first.
 `gk68 if68-read` only reads. `gk68 if68-test --write` makes three small changes
 and undoes them. `gk68 if68-restore FILE` puts a backup back.
 
+`gk68 if68-screen-open --write` asks the keyboard to connect its screen over USB
+and lists what appears. It uploads nothing. Yunzii's tool has no way to close
+it again.
+
+`gk68 if68-clock --write` opens the screen and sets its clock to the local time
+of this computer. It needs the second line of `70-if68.rules`.
+
 ## Limits
 
 - No flash, bootloader, reset, erase, pairing, calibration, unknown-opcode

@@ -16,6 +16,7 @@ pub mod live_switch;
 pub mod live_theme;
 pub mod live_via;
 pub mod rgb;
+pub mod screen;
 pub mod snapshot;
 pub mod theme;
 pub mod via;

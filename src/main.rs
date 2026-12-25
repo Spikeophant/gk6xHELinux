@@ -1,7 +1,7 @@
 //! Command line. The work is in the library.
 use gk68::snapshot::capture;
 use gk68::{Device, Result, backup_path, discover, dynamic_light, hex, identity, load, save};
-use gk68::{chatter, decode, diff, keymap, live, live_debounce, live_keymap, live_macro, live_options, live_profile, live_switch, live_theme, live_via, rgb, snapshot, theme, via};
+use gk68::{chatter, decode, diff, keymap, live, live_debounce, live_keymap, live_macro, live_options, live_profile, live_switch, live_theme, live_via, rgb, screen, snapshot, theme, via};
 use gk68::if68::IF68;
 use serde_json::Value;
 use std::ffi::c_int;
@@ -47,6 +47,34 @@ fn main() -> Result<()> {
             };
             live_via::test(&mut dev, &IF68, keep, std::thread::sleep, &mut io::stdout())?;
             println!("IF68 write test passed. Everything is as it was.");
+        }
+        [cmd, flag] if cmd == "if68-screen-open" && flag == "--write" => {
+            let path = backup_path("if68")?;
+            let keep = |v: &Value| {
+                save(&path, v)?;
+                println!("Saved keys, knob and lighting in {path}");
+                Ok(())
+            };
+            let usb = || screen::interfaces("/sys/bus/usb/devices".as_ref());
+            let connect = || via::Device::open(&IF68);
+            screen::open(connect, &IF68, usb, keep, std::thread::sleep, &mut io::stdout())?;
+        }
+        [cmd, flag] if cmd == "if68-clock" && flag == "--write" => {
+            let keep = |v: &Value| {
+                let path = backup_path("if68")?;
+                save(&path, v)?;
+                println!("Restore with  gk68 if68-restore {path}");
+                Ok(())
+            };
+            screen::clock(
+                || via::Device::open(&IF68),
+                via::Lcd::open,
+                &IF68,
+                screen::Moment::now,
+                keep,
+                std::thread::sleep,
+                &mut io::stdout(),
+            )?;
         }
         [cmd, path] if cmd == "if68-restore" => {
             let file = serde_json::from_slice(&fs::read(path)?)?;
@@ -408,7 +436,7 @@ fn main() -> Result<()> {
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
                  | keymap FILE [--layer 0-3] KEY=ACTION... \
-                 | if68-read | if68-test --write | if68-restore FILE | key-set KEY=ACTION... | key-restore FILE \
+                 | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | key-set KEY=ACTION... | key-restore FILE \
                  | fn-test --write | fn-set [--mac] KEY=ACTION... | fn-restore FILE",
             ));
         }

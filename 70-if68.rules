@@ -1,1 +1,2 @@
 SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="36b0", ENV{ID_MODEL_ID}=="30ee", ENV{ID_MODEL}=="YUNZII_IF68_Keyboard", ENV{ID_USB_INTERFACE_NUM}=="01", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="1919", ENV{ID_MODEL_ID}=="1919", ENV{ID_MODEL}=="IF68_Gaming_Keyboard_LCD", ENV{ID_USB_INTERFACE_NUM}=="01", TAG+="uaccess"

@@ -49,6 +49,9 @@ with evidence, distinguishing vendor code from actual wired observations.
   the screen, at their own risk, but not flashing. The owner runs live writes.
   Never send VIA 0a (EEPROM reset), 0b (bootloader), 06 or 10 (resets), and never
   assign its LVGL_BOOT, RESET_BOOT or U_EE_CLR keys.
+- IF68 screen (src/screen.rs): aa e2 (ask) and aa e0 (open) worked live on
+  2026-12-24. aa 10, 17 and 11 set its clock, not tried live yet. Nothing may erase or upload to it
+  without asking, there is no backup.
 - Match the exact USB interface and feature descriptor. Confirm identity before
   settings reads. Never select by hidraw number alone.
 - Keep original captures private, immutable by convention and outside git.

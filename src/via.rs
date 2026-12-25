@@ -3,7 +3,8 @@
 //! Source: quantum/via.c and quantum/keycodes.h in qmk_firmware, 2026-12-24.
 use crate::decode::usage;
 use crate::live_via::Write;
-use crate::{Result, Usb, find};
+use crate::screen::{Frame, LCD};
+use crate::{Page, Result, Usb, find};
 use std::ffi::{CString, c_int, c_void};
 use std::io::Error;
 use std::path::PathBuf;
@@ -139,30 +140,34 @@ impl Drop for Device {
 
 impl Device {
     pub fn open(board: &Board) -> Result<Self> {
-        let found: (String, PathBuf) = find(&board.usb)?;
+        Self::open_usb(&board.usb)
+    }
+
+    fn open_usb(usb: &Usb) -> Result<Self> {
+        let found: (String, PathBuf) = find(usb)?;
         let path = CString::new(found.0.as_bytes())?;
         // The path remains NUL-terminated for the duration of the call.
         let ptr = unsafe { crate::hid_open_path(path.as_ptr()) };
         if ptr.is_null() {
             return Err(Error::other(format!(
                 "Cannot open {}. Install its udev rule and plug the {} in again",
-                found.0, board.usb.name
+                found.0, usb.name
             )));
         }
         let dev = Self(ptr);
-        if find(&board.usb)? != found {
+        if find(usb)? != found {
             return Err(Error::other("Device changed during open"));
         }
         Ok(dev)
     }
 
-    fn next(&self, wait: Duration) -> Result<Option<Report>> {
-        let mut out = [0; 32];
+    fn next<const N: usize>(&self, wait: Duration) -> Result<Option<[u8; N]>> {
+        let mut out = [0; N];
         // Handle stays open and the buffer spans the full transfer.
-        let got = unsafe { hid_read_timeout(self.0, out.as_mut_ptr(), 32, wait.as_millis() as c_int) };
+        let got = unsafe { hid_read_timeout(self.0, out.as_mut_ptr(), N, wait.as_millis() as c_int) };
         match got {
             0 => Ok(None),
-            32 => Ok(Some(out)),
+            n if n == N as c_int => Ok(Some(out)),
             _ => Err(Error::other("Reading from the keyboard failed")),
         }
     }
@@ -178,19 +183,29 @@ impl Link for Device {
     }
 }
 
+impl crate::screen::Port for Device {
+    fn ask(&mut self, what: crate::screen::Ask) -> Result<Report> {
+        self.exchange(&what.request(), |reply| what.answer(reply))
+    }
+}
+
 impl Device {
-    /// Private to the two above. Callers never supply raw bytes.
-    fn exchange<T>(&self, bytes: &Report, answer: impl Fn(&Report) -> Option<Result<T>>) -> Result<T> {
+    /// Private to those above and below. Callers never supply raw bytes.
+    fn exchange<const N: usize, T>(
+        &self,
+        bytes: &[u8; N],
+        answer: impl Fn(&[u8; N]) -> Option<Result<T>>,
+    ) -> Result<T> {
         // Drop reports from before this request.
         for _ in 0..64 {
-            if self.next(Duration::ZERO)?.is_none() {
+            if self.next::<N>(Duration::ZERO)?.is_none() {
                 break;
             }
         }
-        let mut request = [0; 33];
-        request[1..].copy_from_slice(bytes);
+        // The report ID, which is 0, comes first.
+        let request = [&[0], &bytes[..]].concat();
         // Handle stays open and the buffer spans the full transfer.
-        if unsafe { hid_write(self.0, request.as_ptr(), 33) } != 33 {
+        if unsafe { hid_write(self.0, request.as_ptr(), N + 1) } != N as c_int + 1 {
             return Err(Error::other("Sending the request failed"));
         }
         let end = Instant::now() + TIMEOUT;
@@ -203,6 +218,25 @@ impl Device {
                 return answer;
             }
         }
+    }
+}
+
+/// The screen of the IF68, which is a USB device of its own.
+pub struct Lcd(Device);
+
+impl Lcd {
+    /// None if it is not plugged in, or not opened by the keyboard.
+    pub fn open() -> Result<Option<Self>> {
+        if find(&LCD).is_err() {
+            return Ok(None);
+        }
+        Device::open_usb(&LCD).map(|dev| Some(Self(dev)))
+    }
+}
+
+impl crate::screen::Panel for Lcd {
+    fn send(&mut self, frame: &Frame) -> Result<Page> {
+        self.0.exchange(frame.bytes(), |reply| frame.answer(reply))
     }
 }
 

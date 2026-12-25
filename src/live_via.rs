@@ -228,7 +228,7 @@ fn apply(
     Ok(got)
 }
 
-fn differs(a: &State, b: &State) -> Option<&'static str> {
+pub(crate) fn differs(a: &State, b: &State) -> Option<&'static str> {
     [
         ("the keys", a.layers != b.layers),
         ("the knob", a.knob != b.knob),
@@ -248,7 +248,7 @@ fn undo(dev: &mut impl Link, board: &Board, old: &State, pause: &impl Fn(Duratio
     once().or_else(|_| once())
 }
 
-fn record(board: &Board, state: &State) -> Value {
+pub(crate) fn record(board: &Board, state: &State) -> Value {
     let light = state.lighting.as_ref().ok();
     json!({
         "kind": "via_original",

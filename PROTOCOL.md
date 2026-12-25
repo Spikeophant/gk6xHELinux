@@ -548,3 +548,28 @@ inactive magnetic profiles without changing state. These gaps, unverified
 macro tails, ambiguous settings and lack of a tested restore prevent
 claiming a complete recovery image. All writes except main RGB, picture slot 4,
 debounce, switch types and single keys on layers 0 and 3 remain disabled.
+
+## Yunzii IF68 (36B0:30EE)
+
+VIA over raw HID (usage FF60:61, 32 bytes, no report id), as in QMK's via.c.
+
+Observed on 2026-12-24, wired:
+- 05 (key), 15 (knob) and 07 (lighting) take effect and read back.
+- 09 03 stores the lighting. A new setting survived a replug.
+
+The screen, from Yunzii's web tool (`getScreenMode`, `openScreenMode`), observed
+on 2026-12-24:
+- `aa e2`: asks about the screen. Byte 8 of the reply is 1 if it is open.
+- `aa e0`: opens it. The tool repeats this every 400 ms until the screen shows up
+  as a USB HID device with usage 00FF:1. It has no request to close it.
+  Replies repeat the request. The settings of the keyboard stayed as they were.
+- What appears is 1919:1919 "IF68 Gaming Keyboard LCD": interface 00 is a mouse,
+  interface 01 has usage 00FF:1 and 64-byte reports both ways without an id.
+  It was gone again minutes later. Whether it leaves by itself is not known.
+- Reports starting with d1 or d2 are status messages, not replies.
+
+The clock of the screen, from `syncTime`, not observed. Offsets are from the first
+data byte of the 64-byte report:
+- `aa 10` begins and `aa 11` ends.
+- `aa 17` with 56 at 5, then one digit per byte from 8: year 4, month 2, weekday 1
+  (Sunday 0), day 2, hour 2 (24 hours), minute 2, second 2.
