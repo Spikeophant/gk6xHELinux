@@ -647,3 +647,35 @@ CRC zero, payload from 8.
 
 GK6X says the driver layer works only while software is connected. That it leaves the
 saved layers alone is an assumption to test. No request to read a layer is known.
+
+### Live lighting on the driver layer
+
+Live on the owner's GK64 on 2026-12-25. Order: 0c, 0b 05, ten 1a 01, 1a 02, with a 0c at
+least every 200 ms, and 0b 01 to go back.
+
+- 1a 01: LE24 offset at 2, size at 5 (56, the last 24), data from 8. 132 lights of
+  R G B and a fourth byte, sent as 100. 1a 02 ends the picture. Accepted answers
+  have result 1 at byte 2. 0b and 0c echo the request with result 0.
+- 30 pictures, each of 11 packets sent one after the other: 10.8 per second.
+- Before that, three runs got no answer to 1a or 17 at all, while 0b and 0c were
+  answered within 50 ms. Those sent 0b 05 first, without a 0c before it, and tried
+  once. In one of them 17 01 had no answer either, nor in the probe that also read
+  01 09 (0e08000000000000). Whether the 0c first or a keyboard that was awake made
+  the difference is not known.
+- The lights by eye, the colors, typing meanwhile and the return of the old
+  lighting are not confirmed yet.
+
+Other people's findings, not confirmed here:
+- [GK64-RGB](https://github.com/BrianLima/GK64-RGB) (GPL, facts only, do not copy), GK64
+  model 655491084: the keyboard drops commands that overlap and can ignore the driver
+  layer right after it wakes up, so it tries up to 8 times. The layer lapses about 2 s
+  after the last ping. There Escape is light 22, one row further than the layouts below.
+- [signalrgb-skyloong-sk61](https://github.com/pablosuarez999/signalrgb-skyloong-sk61)
+  (MIT): 17 01 with effect, sub effect, brightness 0 to 20, speed, direction, R G B, and
+  a mask of what to change. f0 01 is live colors. 16 01 and 16 02 set the driver
+  layer's keys and Fn keys, in RAM only.
+- [GK61-RGB-Software](https://github.com/igoigoigoigo/GK61-RGB-Software) (MIT) documents
+  the stored lighting of 27.
+
+The keyboard can also send 0b (layer changed), 15 04 and 18 (keys pressed) by itself.
+Those with keys are skipped and never shown.

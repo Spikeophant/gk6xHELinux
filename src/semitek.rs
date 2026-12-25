@@ -1,10 +1,11 @@
-//! Semitek GK6X keyboards, such as the older GK64 and GK68. Only identifies
-//! them so far. All models share one USB identity, so the model is asked for.
+//! Semitek GK6X keyboards, such as the older GK64 and GK68. Identifies
+//! them, and src/semitek/light.rs lights them. All models share one USB identity, so the model is asked for.
 //! Sources: wgwoods' notes and pixeltris/GK6X, see PROTOCOL.md.
+pub mod light;
 use crate::{Page, Result, Usb, find, hex, state_dir, take_turn};
 use std::ffi::{CString, c_int, c_void};
 use std::io::Error;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SEMITEK: Usb = Usb {
     name: "Semitek GK6X",
@@ -19,7 +20,7 @@ const SEMITEK: Usb = Usb {
     ],
 };
 
-/// The only requests there are. 03 restarts into a bootloader and is never sent.
+/// The only reads there are. 03 restarts into a bootloader and is never sent.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Read {
     Firmware,
@@ -162,6 +163,37 @@ impl Device {
             _ => Err(Error::other("Reading from the keyboard failed")),
         }
     }
+
+    /// Private, so callers never supply raw bytes.
+    fn send(&self, page: &Page) -> Result<()> {
+        let mut request = [0; 65];
+        request[1..].copy_from_slice(page);
+        // Handle stays open and the buffer spans the full transfer.
+        if unsafe { hid_write(self.ptr, request.as_ptr(), 65) } != 65 {
+            return Err(Error::other("Request failed"));
+        }
+        Ok(())
+    }
+}
+
+impl light::Port for Device {
+    fn write(&mut self, what: light::Write) -> Result<Page> {
+        self.send(&what.request()?)?;
+        let end = Instant::now() + what.patience();
+        // Only the kind of packet. The rest of a key press can tell what is typed.
+        let mut skipped = vec![];
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let page = if left.is_zero() { None } else { self.next(left.as_millis() as c_int)? };
+            let page = page.ok_or_else(|| {
+                Error::other(format!("{what:?}: no answer, other packets: [{}]", hex(&skipped)))
+            })?;
+            if let Some(page) = what.answer(&page)? {
+                return Ok(page);
+            }
+            skipped.push(page[0]);
+        }
+    }
 }
 
 impl Link for Device {
@@ -170,12 +202,7 @@ impl Link for Device {
         if self.next(0)?.is_some() {
             return Err(Error::other("Unexpected data from the keyboard. Close other configurators"));
         }
-        let mut request = [0; 65];
-        request[1..].copy_from_slice(&what.request());
-        // Handle stays open and the buffer spans the full transfer.
-        if unsafe { hid_write(self.ptr, request.as_ptr(), 65) } != 65 {
-            return Err(Error::other("Request failed"));
-        }
+        self.send(&what.request())?;
         self.next(1000)?.ok_or_else(|| Error::other(format!("{what:?}: no answer")))
     }
 }

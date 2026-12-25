@@ -19,7 +19,9 @@ with evidence, distinguishing vendor code from actual wired observations.
   - The first live write of a new opcode goes to an unused layer or slot, or
     the smallest change possible, and is undone.
   - The handoff names the new opcode, what it can change and what is unknown.
-- The owner runs live writes. Agents do not, and may only run reads.
+- The owner runs live writes. Agents do not, and may only run reads. Exception from
+  the owner, 2026-12-25: agents may run the checked write commands on the Semitek GK64
+  while the owner keeps their hands off it. Say so before each run.
 - Never flash, enter bootloader, reset, erase, pair, calibrate (1c, 1e), probe
   unknown opcodes or replay browser initialization. No raw command console.
 - Write values come from typed arguments, choices from the GUI's fixed action
@@ -58,7 +60,8 @@ with evidence, distinguishing vendor code from actual wired observations.
   Send 14 only at address 0, keep each erase under about 5 s, and never send 19
   after 1b: each of these froze a QK108.
 - Semitek GK6X (1ea7:0907, src/semitek.rs), starting with the owner's old GK64. It
-  can only be identified so far. The owner approved on 2026-12-25 writing the saved
+  is identified, and semitek-light-test (0b 01, 0b 05, 0c, 17, 1a) lights one key on the
+  driver layer, accepted live on 2026-12-25. Key press packets (15, 18) are never shown. The owner approved on 2026-12-25 writing the saved
   layers of the GK64 without a backup, since no way to read them is known. The
   other rules still apply: the owner runs live writes, typed frames only, exact model
   and firmware, Enter and Fn locked. Try the driver layer first. Never send 03, it

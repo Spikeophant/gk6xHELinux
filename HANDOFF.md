@@ -15,7 +15,9 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
 - Tests: 145 library, 37 GUI, 9 notify, all passing.
 
 - Semitek GK64 (1ea7:0907): `gk68 semitek-identity` passed live on 2026-12-25: model
-  656801801, firmware 90206410, version 1.05. Next is live lighting on the driver layer. 68s with the same protocol can follow.
+  656801801, firmware 90206410, version 1.05. `semitek-light-test --write` was accepted by the keyboard on
+  2026-12-25, 10.8 pictures per second. Open: was Escape cyan, do keys type
+  meanwhile, did the old lighting come back? Sending only changed parts would be faster. 68s with the same protocol can follow.
 
 ## Ideas from the owner, 2026-12-25
 One service for every board that has something to show: the IF68 page as now, live
