@@ -1,4 +1,5 @@
-//! Opens the USB connection of the IF68's screen and sets its clock.
+//! Opens the USB connection of the IF68's screen, sets its clock and replaces
+//! its first picture.
 //! Source: getScreenMode, openScreenMode and syncTime in Yunzii's web tool,
 //! 2026-12-24. The tool has no request to close the screen again.
 use crate::live_via::{differs, record};
@@ -82,7 +83,7 @@ impl Moment {
     }
 }
 
-/// A checked report for the screen. Only begin, set the clock, and end exist.
+/// A checked report for the screen. Only what is made below exists.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame(Page);
 
@@ -129,6 +130,40 @@ impl Frame {
         .concat();
         out.0[8..23].copy_from_slice(&digits);
         Ok(out)
+    }
+
+    /// Asks for the size of the screen.
+    fn size() -> Self {
+        Self::with_length(0x12, 56)
+    }
+
+    fn with_length(command: u8, length: u8) -> Self {
+        let mut out = Self::new(command);
+        out.0[5] = length;
+        out
+    }
+
+    /// Begins with the pictures. GIFs have their own, which is not here.
+    fn pictures() -> Self {
+        Self::with_length(0x1b, 56)
+    }
+
+    /// Erases pictures from the first one on.
+    fn erase(blocks: u8) -> Self {
+        let mut out = Self::with_length(0x1d, 1);
+        out.0[8] = blocks;
+        out
+    }
+
+    fn data(at: usize, chunk: &[u8]) -> Self {
+        let mut out = Self::with_length(0x1e, chunk.len() as u8);
+        out.0[2..5].copy_from_slice(&(at as u32).to_le_bytes()[..3]);
+        out.0[8..8 + chunk.len()].copy_from_slice(chunk);
+        out
+    }
+
+    fn leave() -> Self {
+        Self::new(0x1a)
     }
 
     pub fn bytes(&self) -> &Page {
@@ -332,10 +367,47 @@ fn reach<P: Port, L>(
     Err(last)
 }
 
-/// Sets the clock of the screen. It cannot be read back, or the old time saved.
-pub fn clock<P: Port, L: Panel>(
+/// Reaches the screen, does something with it, and checks that the settings of
+/// the keyboard stayed as they were.
+fn visit<P: Port, L: Panel, T, O: Out>(
     mut connect: impl FnMut() -> Result<P>,
     mut panel: impl FnMut() -> Result<Option<L>>,
+    board: &Board,
+    save: impl FnOnce(&Value) -> Result<()>,
+    pause: &impl Fn(Duration),
+    out: &mut O,
+    work: impl FnOnce(&mut L, &mut O) -> Result<T>,
+) -> Result<T> {
+    let mut dev = connect()?;
+    let old = via::read(&mut dev, board)?;
+    let result = reach(&mut dev, &mut panel, pause, out).and_then(|mut panel| work(&mut panel, out));
+    drop(dev);
+    let (_, state) = read_again(&mut connect, board, pause)?;
+    if let Some(what) = differs(&state, &old) {
+        save(&record(board, &old))?;
+        return Err(Error::other(format!("This changed {what}. Restore the saved settings")));
+    }
+    let done = result?;
+    let _ = writeln!(out, "Verified   keys, knob and lighting are as before");
+    Ok(done)
+}
+
+fn send(panel: &mut impl Panel, name: &str, frame: &Frame) -> Result<Page> {
+    panel.send(frame).map_err(|e| Error::other(format!("{name}: {e}")))
+}
+
+fn set_clock(panel: &mut impl Panel, now: &impl Fn() -> Result<Moment>) -> Result<()> {
+    let set = send(panel, "Begin", &Frame::begin())
+        .and_then(|_| send(panel, "Clock", &Frame::clock(now()?)?));
+    // Whatever happened, do not leave the screen waiting.
+    let end = send(panel, "End", &Frame::end());
+    set.and(end).map(|_| ())
+}
+
+/// Sets the clock of the screen. It cannot be read back, or the old time saved.
+pub fn clock<P: Port, L: Panel>(
+    connect: impl FnMut() -> Result<P>,
+    panel: impl FnMut() -> Result<Option<L>>,
     board: &Board,
     now: impl Fn() -> Result<Moment>,
     save: impl FnOnce(&Value) -> Result<()>,
@@ -343,29 +415,126 @@ pub fn clock<P: Port, L: Panel>(
     out: &mut impl Out,
 ) -> Result<()> {
     Frame::clock(now()?)?;
-    let mut dev = connect()?;
-    let old = via::read(&mut dev, board)?;
-    let result = reach(&mut dev, &mut panel, &pause, out).and_then(|mut panel| {
-        let mut send = |name: &str, frame: &Frame| {
-            panel.send(frame).map_err(|e| Error::other(format!("{name}: {e}")))?;
-            let _ = writeln!(out, "{name:<10} accepted");
-            Ok(())
-        };
-        let set = send("Begin", &Frame::begin()).and_then(|()| send("Clock", &Frame::clock(now()?)?));
-        // Whatever happened, do not leave the screen waiting.
-        let end = send("End", &Frame::end());
-        set.and(end)
-    });
-    drop(dev);
-    let (_, state) = read_again(&mut connect, board, &pause)?;
-    if let Some(what) = differs(&state, &old) {
-        save(&record(board, &old))?;
-        return Err(Error::other(format!("This changed {what}. Restore the saved settings")));
-    }
-    result?;
-    let _ = writeln!(out, "Verified   keys, knob and lighting are as before");
+    visit(connect, panel, board, save, &pause, out, |panel, _| set_clock(panel, &now))?;
     let _ = writeln!(out, "Sent. The clock cannot be read back, so check it on the screen.");
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Size {
+    pub width: u16,
+    pub height: u16,
+}
+
+/// Flash is erased in blocks of this many bytes.
+const BLOCK: usize = 65536;
+/// Bytes of a picture in one report.
+const CHUNK: usize = 56;
+
+impl Size {
+    fn parse(reply: &Page) -> Result<Self> {
+        let at = |i: usize| u16::from_le_bytes([reply[i], reply[i + 1]]);
+        let size = Self { width: at(20), height: at(22) };
+        let sides = [size.width, size.height];
+        if sides.iter().any(|side| !(32..=480).contains(side)) || size.blocks() > 4 {
+            return Err(Error::other(format!("Unexpected screen size in {}", hex(reply))));
+        }
+        Ok(size)
+    }
+
+    fn pixels(self) -> usize {
+        usize::from(self.width) * usize::from(self.height)
+    }
+
+    fn blocks(self) -> usize {
+        (4 + self.pixels() * 2).div_ceil(BLOCK)
+    }
+}
+
+/// Four zero bytes, then RGB565 with the high byte first, row by row.
+fn encode(size: Size, color: impl Fn(u16, u16) -> [u8; 3]) -> Vec<u8> {
+    let mut out = vec![0; 4];
+    for y in 0..size.height {
+        for x in 0..size.width {
+            let [r, g, b] = color(x, y).map(u16::from);
+            out.extend((r >> 3 << 11 | g >> 2 << 5 | b >> 3).to_be_bytes());
+        }
+    }
+    out
+}
+
+/// A different color in each corner, so a turned or mirrored picture shows.
+fn corners(size: Size) -> Vec<u8> {
+    let Size { width, height } = size;
+    let side = width.min(height) / 3;
+    encode(size, |x, y| match (x < side, x >= width - side, y < side, y >= height - side) {
+        (true, _, true, _) => [255, 0, 0],
+        (_, true, true, _) => [0, 255, 0],
+        (true, _, _, true) => [0, 0, 255],
+        (_, true, _, true) => [255, 255, 255],
+        // purple-main of CyberPastel.
+        _ => [0x78, 0x50, 0xdc],
+    })
+}
+
+fn read_size(panel: &mut impl Panel) -> Result<Size> {
+    let reply = send(panel, "Begin", &Frame::begin()).and_then(|_| send(panel, "Size", &Frame::size()));
+    let end = send(panel, "End", &Frame::end());
+    let size = Size::parse(&reply?);
+    end.and(size)
+}
+
+/// Replaces the first picture. What was there is gone.
+fn upload(
+    panel: &mut impl Panel,
+    size: Size,
+    data: &[u8],
+    now: &impl Fn() -> Result<Moment>,
+    pause: &impl Fn(Duration),
+    out: &mut impl Out,
+) -> Result<()> {
+    if data.len() != 4 + size.pixels() * 2 {
+        return Err(Error::other("The picture does not fit the screen"));
+    }
+    let mut fill = || {
+        let blocks = size.blocks() as u8;
+        send(panel, "Begin", &Frame::pictures())?;
+        send(panel, "Erase", &Frame::erase(blocks))?;
+        pause(Duration::from_millis(500) * blocks.into());
+        let mut repeated = 0;
+        for (n, chunk) in data.chunks(CHUNK).enumerate() {
+            let frame = Frame::data(n * CHUNK, chunk);
+            repeated += usize::from(send(panel, "Picture", &frame)? == *frame.bytes());
+        }
+        let _ = writeln!(out, "Picture    {repeated} of {} parts repeated exactly", data.len().div_ceil(CHUNK));
+        Ok(())
+    };
+    let filled = fill();
+    // The web tool leaves this way too, also when it only wants to get out.
+    let left = send(panel, "Leave", &Frame::leave()).and_then(|_| set_clock(panel, now));
+    let end = send(panel, "End", &Frame::end());
+    filled.and(left).and(end).map(|_| ())
+}
+
+/// Puts a test picture in the first place, and says how long it took.
+pub fn picture_test<P: Port, L: Panel>(
+    connect: impl FnMut() -> Result<P>,
+    panel: impl FnMut() -> Result<Option<L>>,
+    board: &Board,
+    now: impl Fn() -> Result<Moment>,
+    save: impl FnOnce(&Value) -> Result<()>,
+    pause: impl Fn(Duration),
+    out: &mut impl Out,
+) -> Result<()> {
+    Frame::clock(now()?)?;
+    visit(connect, panel, board, save, &pause, out, |panel, out| {
+        let size = read_size(panel)?;
+        let _ = writeln!(out, "Size       {} by {}", size.width, size.height);
+        let start = std::time::Instant::now();
+        upload(panel, size, &corners(size), &now, &pause, out)?;
+        let _ = writeln!(out, "Uploaded   in {:.1} seconds", start.elapsed().as_secs_f32());
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -511,11 +680,77 @@ mod tests {
             if self.1 == Some(page[1]) {
                 return Err(Error::other("no answer"));
             }
-            frame.answer(&page).unwrap()
+            let mut reply = page;
+            if page[1] == 0x12 {
+                reply[20..24].copy_from_slice(&[SIZE.width as u8, 0, 64, 1]);
+            }
+            frame.answer(&reply).unwrap()
         }
     }
 
-    fn set_clock(board: &Board1, fails: Option<u8>, denied: usize) -> (std::result::Result<(), String>, Vec<u8>, bool) {
+    const SIZE: Size = Size { width: 172, height: 320 };
+
+    fn try_picture(fails: Option<u8>) -> (std::result::Result<(), String>, Vec<Page>, String) {
+        let board = Board1 { open: Cell::new(true), ..Board1::default() };
+        let (got, mut out) = (RefCell::new(vec![]), vec![]);
+        let panel = || Ok(Some(FakePanel(&got, fails)));
+        let keep = |_: &Value| panic!("nothing to save");
+        let result = picture_test(|| Ok(Handle(&board)), panel, &IF68, || Ok(TIME), keep, |_| (), &mut out);
+        (result.map_err(|e| e.to_string()), got.into_inner(), String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn a_picture_arrives_whole_and_in_the_order_of_the_web_tool() {
+        let (result, sent, out) = try_picture(None);
+        result.unwrap();
+        assert!(out.contains("172 by 320") && out.contains("1966 of 1966 parts"), "{out}");
+        let mut commands: Vec<u8> = sent.iter().map(|page| page[1]).collect();
+        commands.dedup();
+        assert_eq!(commands, [0x10, 0x12, 0x11, 0x1b, 0x1d, 0x1e, 0x1a, 0x10, 0x17, 0x11]);
+        let erase = sent.iter().find(|page| page[1] == 0x1d).unwrap();
+        assert_eq!(erase[..10], [0xaa, 0x1d, 0, 0, 0, 1, 0, 0, 2, 0]);
+        let mut flash = vec![0xff; 2 * BLOCK];
+        for page in sent.iter().filter(|page| page[1] == 0x1e) {
+            let at = usize::from(page[2]) | usize::from(page[3]) << 8 | usize::from(page[4]) << 16;
+            let len = usize::from(page[5]);
+            assert!(len <= 56 && page[6..8] == [0, 0]);
+            assert!(flash[at..at + len].iter().all(|&b| b == 0xff), "written twice");
+            flash[at..at + len].copy_from_slice(&page[8..8 + len]);
+        }
+        let end = 4 + 172 * 320 * 2;
+        assert_eq!(flash[..end], corners(SIZE));
+        assert!(flash[end..].iter().all(|&b| b == 0xff));
+        let pixel = |x: usize, y: usize| &flash[4 + (y * 172 + x) * 2..][..2];
+        assert_eq!([pixel(0, 0), pixel(171, 0)], [[0xf8, 0], [0x07, 0xe0]]);
+        assert_eq!([pixel(0, 319), pixel(171, 319)], [[0, 0x1f], [0xff, 0xff]]);
+        assert_eq!((flash[..4].to_vec(), pixel(86, 160)), (vec![0; 4], &[0x7a, 0x9b][..]));
+    }
+
+    #[test]
+    fn a_failed_picture_stops_and_leaves() {
+        let commands = |sent: &[Page]| sent.iter().map(|page| page[1]).collect::<Vec<_>>();
+        let (result, sent, _) = try_picture(Some(0x1d));
+        assert!(result.unwrap_err().contains("Erase"));
+        assert_eq!(commands(&sent), [0x10, 0x12, 0x11, 0x1b, 0x1d, 0x1a, 0x10, 0x17, 0x11, 0x11]);
+        let (result, sent, _) = try_picture(Some(0x1e));
+        assert!(result.unwrap_err().contains("Picture"));
+        assert_eq!(sent.iter().filter(|page| page[1] == 0x1e).count(), 1);
+        // Without a size, nothing is erased.
+        let (result, sent, _) = try_picture(Some(0x12));
+        assert!(result.unwrap_err().contains("Size") && commands(&sent) == [0x10, 0x12, 0x11]);
+    }
+
+    #[test]
+    fn odd_sizes_are_refused() {
+        for [width, height] in [[0, 0], [172, 0], [16, 320], [481, 100], [480, 480]] {
+            let mut reply = [0; 64];
+            reply[20..22].copy_from_slice(&u16::to_le_bytes(width));
+            reply[22..24].copy_from_slice(&u16::to_le_bytes(height));
+            assert!(Size::parse(&reply).is_err(), "{width} {height}");
+        }
+    }
+
+    fn try_clock(board: &Board1, fails: Option<u8>, denied: usize) -> (std::result::Result<(), String>, Vec<u8>, bool) {
         let (got, denied, mut saved) = (RefCell::new(vec![]), Cell::new(denied), false);
         let panel = || {
             if board.open.get() && denied.get() > 0 {
@@ -572,25 +807,25 @@ mod tests {
     fn the_clock_opens_the_screen_first() {
         let board = Board1 { opens_after: Some(2), ..Board1::default() };
         // Access takes a moment, during which it is not opened again.
-        assert_eq!(set_clock(&board, None, 3), (Ok(()), vec![0x10, 0x17, 0x11], false));
+        assert_eq!(try_clock(&board, None, 3), (Ok(()), vec![0x10, 0x17, 0x11], false));
         assert_eq!(*board.sent.borrow(), [0xe2, 0xe0, 0xe0]);
         // Now it is open.
-        assert_eq!(set_clock(&board, None, 0).1, [0x10, 0x17, 0x11]);
+        assert_eq!(try_clock(&board, None, 0).1, [0x10, 0x17, 0x11]);
         assert_eq!(board.sent.borrow().len(), 4);
     }
 
     #[test]
     fn a_failed_clock_still_ends_and_reports() {
         let open = || Board1 { open: Cell::new(true), ..Board1::default() };
-        let (result, commands, _) = set_clock(&open(), Some(0x17), 0);
+        let (result, commands, _) = try_clock(&open(), Some(0x17), 0);
         assert!(result.unwrap_err().contains("Clock: no answer") && commands == [0x10, 0x17, 0x11]);
-        let (result, commands, _) = set_clock(&open(), Some(0x10), 0);
+        let (result, commands, _) = try_clock(&open(), Some(0x10), 0);
         assert!(result.unwrap_err().contains("Begin") && commands == [0x10, 0x11]);
-        assert!(set_clock(&open(), Some(0x11), 0).0.unwrap_err().contains("End"));
-        assert_eq!(set_clock(&open(), None, 99), (Err("Cannot open".into()), vec![], false));
-        assert!(set_clock(&Board1::default(), None, 0).0.unwrap_err().contains("did not appear"));
+        assert!(try_clock(&open(), Some(0x11), 0).0.unwrap_err().contains("End"));
+        assert_eq!(try_clock(&open(), None, 99), (Err("Cannot open".into()), vec![], false));
+        assert!(try_clock(&Board1::default(), None, 0).0.unwrap_err().contains("did not appear"));
         let board = Board1 { opens_after: Some(1), spill: true, ..Board1::default() };
-        let (result, _, saved) = set_clock(&board, None, 0);
+        let (result, _, saved) = try_clock(&board, None, 0);
         assert!(saved && result.unwrap_err().contains("changed the lighting"));
     }
 

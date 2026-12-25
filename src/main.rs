@@ -76,6 +76,24 @@ fn main() -> Result<()> {
                 &mut io::stdout(),
             )?;
         }
+        [cmd, flag] if cmd == "if68-picture-test" && flag == "--write" => {
+            let keep = |v: &Value| {
+                let path = backup_path("if68")?;
+                save(&path, v)?;
+                println!("Restore with  gk68 if68-restore {path}");
+                Ok(())
+            };
+            screen::picture_test(
+                || via::Device::open(&IF68),
+                via::Lcd::open,
+                &IF68,
+                screen::Moment::now,
+                keep,
+                std::thread::sleep,
+                &mut io::stdout(),
+            )?;
+            println!("Press Fn+O to see it. Which color is in which corner?");
+        }
         [cmd, path] if cmd == "if68-restore" => {
             let file = serde_json::from_slice(&fs::read(path)?)?;
             let mut dev = via::Device::open(&IF68)?;
@@ -436,7 +454,7 @@ fn main() -> Result<()> {
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
                  | keymap FILE [--layer 0-3] KEY=ACTION... \
-                 | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | key-set KEY=ACTION... | key-restore FILE \
+                 | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | if68-picture-test --write | key-set KEY=ACTION... | key-restore FILE \
                  | fn-test --write | fn-set [--mac] KEY=ACTION... | fn-restore FILE",
             ));
         }

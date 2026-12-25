@@ -144,6 +144,9 @@ it again.
 `gk68 if68-clock --write` opens the screen and sets its clock to the local time
 of this computer. The window has a button for it. Both need the second line of `70-if68.rules`.
 
+`gk68 if68-picture-test --write` replaces the first picture on the screen with a
+test picture. The old one cannot be saved.
+
 ## Limits
 
 - No flash, bootloader, reset, erase, pairing, calibration, unknown-opcode

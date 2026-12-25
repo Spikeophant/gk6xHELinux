@@ -175,17 +175,17 @@ impl Device {
 
 impl Link for Device {
     fn read(&mut self, what: Read) -> Result<Report> {
-        self.exchange(&what.request(), |reply| what.answer(reply))
+        self.exchange(&what.request(), TIMEOUT, |reply| what.answer(reply))
     }
 
     fn write(&mut self, what: &Write) -> Result<()> {
-        self.exchange(what.bytes(), |reply| what.answer(reply))
+        self.exchange(what.bytes(), TIMEOUT, |reply| what.answer(reply))
     }
 }
 
 impl crate::screen::Port for Device {
     fn ask(&mut self, what: crate::screen::Ask) -> Result<Report> {
-        self.exchange(&what.request(), |reply| what.answer(reply))
+        self.exchange(&what.request(), TIMEOUT, |reply| what.answer(reply))
     }
 }
 
@@ -194,6 +194,7 @@ impl Device {
     fn exchange<const N: usize, T>(
         &self,
         bytes: &[u8; N],
+        wait: Duration,
         answer: impl Fn(&[u8; N]) -> Option<Result<T>>,
     ) -> Result<T> {
         // Drop reports from before this request.
@@ -208,7 +209,7 @@ impl Device {
         if unsafe { hid_write(self.0, request.as_ptr(), N + 1) } != N as c_int + 1 {
             return Err(Error::other("Sending the request failed"));
         }
-        let end = Instant::now() + TIMEOUT;
+        let end = Instant::now() + wait;
         loop {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -236,7 +237,8 @@ impl Lcd {
 
 impl crate::screen::Panel for Lcd {
     fn send(&mut self, frame: &Frame) -> Result<Page> {
-        self.0.exchange(frame.bytes(), |reply| frame.answer(reply))
+        // Erasing may take a while to answer.
+        self.0.exchange(frame.bytes(), 5 * TIMEOUT, |reply| frame.answer(reply))
     }
 }
 

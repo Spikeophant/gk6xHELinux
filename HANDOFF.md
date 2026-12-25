@@ -12,14 +12,16 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   and 15 (knob) changed and were put back. 09 (store lighting) was accepted,
   but it stored unchanged values, but only stored unchanged values. New
   lighting set in the window then survived a replug, so 09 does store.
-- Tests: 140 library, 37 GUI, all passing.
+- Tests: 143 library, 37 GUI, all passing.
 
 ## Next
 1. The owner tries the Set screen clock button. The command `if68-clock --write`
    passed live on 2026-12-24 and the screen showed the right time.
-2. Pictures and GIFs.
-3. Update PROTOCOL.md with the VIA writes and the screen notes below.
-4. App rename. KeebPastel was suggested, the owner has not picked.
+2. The owner runs `gk68 if68-picture-test --write` and says which color is in which
+   corner, whether it showed without Fn+O, and the time it took.
+3. Goal: desktop notifications on the screen.
+4. Update PROTOCOL.md with the picture upload once it is seen live.
+5. App rename. KeebPastel was suggested, the owner has not picked.
 
 Later: Keychrons over VIA, older GK68s, multicolor effects.
 
@@ -54,8 +56,10 @@ Request indexes below count the leading report id, so [1]=aa.
   wait 500 ms per block. Data `19`, address LE24 at [3..5], length at [6], up to
   56 bytes from [9], each file on a 64K boundary. `1a`, set the clock, `11`.
 - Pictures: `1b` [6]=56, erase `1d`, data `1e`, laid out as above. `1a`, set the
-  clock, `11`.
-- Files are QGIF, made by a wasm encoder in the web tool. We need our own encoder
-  or theirs. 2 GIF slots, 5 picture slots. Uploading erases what is there, and no
-  way to back it up is known.
+  clock, `11`. Not QGIF: four zero bytes, then RGB565, high byte first. The tool
+  may turn them first, by a value in device-profiles.json on yunzii.vip, which did
+  not resolve on 2026-12-24. Fn+O shows the pictures.
+- The tool also sends the number of files with `aa e3`. We do not.
+- GIF files are QGIF, made by a wasm encoder in the web tool. 2 GIF slots, 5
+  picture slots. There is no known way to back them up.
 - The owner accepts the risk of screen experiments. Never its firmware or boot keys.
