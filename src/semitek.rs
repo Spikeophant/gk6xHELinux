@@ -5,6 +5,7 @@ pub mod counts;
 pub mod keys;
 pub mod learn;
 pub mod light;
+mod macros;
 pub mod map;
 pub mod remap;
 pub mod saved;

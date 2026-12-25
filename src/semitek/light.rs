@@ -49,7 +49,7 @@ pub enum Write {
     /// Erases the lighting of layer 3, not its keys.
     EraseLighting,
     StoreLighting(Block),
-    /// Erases the keys or Fn combos of layer 3, so they are the built-in ones.
+    /// Erases the keys, Fn combos or macros of layer 3, so they are the built-in ones.
     EraseKeys(Map),
     StoreKeys(KeyBlock),
 }
@@ -70,6 +70,7 @@ impl Write {
             Write::EraseKeys(_) => [0x21, LAYER3],
             Write::StoreKeys(KeyBlock { map: Map::Plain, .. }) => [0x22, LAYER3],
             Write::StoreKeys(KeyBlock { map: Map::Fn, .. }) => [0x31, LAYER3],
+            Write::StoreKeys(KeyBlock { map: Map::Macros, .. }) => [0x25, LAYER3],
         };
         page[..2].copy_from_slice(&head);
         if self == Write::Live {
@@ -77,22 +78,21 @@ impl Write {
             page[8..][..LIVE.len()].copy_from_slice(&LIVE);
         }
         if self == Write::EraseLighting {
-            // The kind of data. 1 is keys and 4 is macros.
+            // The kind of data.
             page[2] = 6;
         }
         if let Write::EraseKeys(map) = self {
             page[2] = match map {
                 Map::Plain => 1,
                 Map::Fn => 7,
+                Map::Macros => 4,
             };
         }
         if let Write::StoreKeys(block) = self {
             page[2..4].copy_from_slice(&block.offset.to_le_bytes());
             // Not at 5, as it is for lighting.
-            page[4] = 56;
-            for (out, key) in page[8..].chunks_exact_mut(4).zip(block.keys) {
-                out.copy_from_slice(&key.to_le_bytes());
-            }
+            page[4] = block.size;
+            page[8..].copy_from_slice(&block.data);
         }
         if let Write::StoreLighting(block) = self {
             page[2..4].copy_from_slice(&block.offset.to_le_bytes());
@@ -439,7 +439,7 @@ pub(super) mod fake {
                 0x1a => page[2] = u8::from(!self.refuse),
                 0x21 => page[1] = 0,
                 0x27 => page[1] = u8::from(!self.refuse),
-                0x22 | 0x31 => page[1] = u8::from(self.refuse),
+                0x22 | 0x25 | 0x31 => page[1] = u8::from(self.refuse),
                 _ => (),
             }
             Ok(sealed(page))

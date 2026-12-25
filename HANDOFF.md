@@ -31,7 +31,9 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   the keyboard confirmed all blocks. It looks right and survives a replug. The key
   numbers are known. `semitek-keys KEY=ACTION... --write` stored
   Caps Lock as Escape on layer 3, and it works.
-  `semitek-fn KEY=ACTION... --write` does Fn combos there, not run live yet. Next: macros, notifications, music, the window.
+  `semitek-fn KEY=ACTION... --write` does Fn combos there, and it works.
+  `semitek-layer FILE --write` does keys, Fn and macros together, macros not run live yet. See
+  layers/gk64-example.json. Next: notifications, music, the window.
 
 ## Ideas from the owner, 2026-12-25
 One service for every board that has something to show: the IF68 page as now, live

@@ -1,0 +1,8 @@
+{
+  "keys": { "caps": "esc" },
+  "fn": { "m": "mute", "h": "macro:hello", "c": "macro:select and copy" },
+  "macros": {
+    "hello": { "type": "Hello from my GK64!" },
+    "select and copy": { "press": ["lctrl+a", "lctrl+c"] }
+  }
+}

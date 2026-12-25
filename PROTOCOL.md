@@ -697,9 +697,15 @@ them, then 22 04 with LE16 offset at 2 and size at 4 (not 5), 14 LE32 keys each,
 all. 22 00 is the good answer, 02 and 03 are failures, and busy gets no answer. Values:
 ffffffff built in, 0200UUMM a HID usage and modifier bits, 02000000 nothing, 030000MM media.
 
-Fn combos of layer 3, not yet run live: the same with 21 04 07 and 31 04. In that firmware
+Fn combos of layer 3, confirmed by the owner on 2026-12-25 with Fn+M as mute: the same with 21 04 07 and 31 04. In that firmware
 a combo left at ffffffff is the built-in one, and Fn+Q, W, E and R are such combos
 (0a060001 to 4), so ours never replace those four.
+
+Macros of layer 3, from GK6X and that firmware, not yet run live: 21 04 04 erases them,
+then 25 04 like the keys, 512 bytes for each macro: aa 55, CRC of the steps, number of
+steps, id, mode (1 play N times, 2 while held, 3 until pressed again), N. Steps of 4
+bytes: usage, modifiers, 1 down or 2 up, 1 key. Or LE16 ms, 0, 3 for a wait. A key with
+0a0100NN plays id NN. The firmware lets go of all keys when mode 1 ends. We use only that.
 
 Vendor shortcuts for this model, only Fn+R tried: Fn+Q driver layer, Fn+W, E, R layers 1
 to 3, Fn+[ and ] effects, Fn+Esc+Q clears all settings.
