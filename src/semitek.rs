@@ -10,6 +10,7 @@ pub mod map;
 pub mod remap;
 pub mod saved;
 use crate::{Page, Result, Usb, find, hex, state_dir, take_turn};
+use std::collections::VecDeque;
 use std::ffi::{CString, c_int, c_void};
 use std::io::Error;
 use std::time::{Duration, Instant};
@@ -138,6 +139,8 @@ unsafe extern "C" {
 
 pub struct Device {
     ptr: *mut c_void,
+    /// Macro keys that went down while waiting for something else.
+    macros: VecDeque<u8>,
     /// Held while the keyboard is in use, so our programs take turns.
     _turn: std::fs::File,
 }
@@ -167,11 +170,20 @@ impl Device {
                 found.0
             )));
         }
-        let dev = Self { ptr, _turn: turn };
+        let dev = Self { ptr, macros: VecDeque::new(), _turn: turn };
         if find(&SEMITEK)? != found {
             return Err(Error::other("Device changed during open"));
         }
         Ok(dev)
+    }
+
+    fn keep(&mut self, page: &Page) {
+        // More would go on typing long after the last press.
+        if let Some(id) = light::macro_down(page)
+            && self.macros.len() < 4
+        {
+            self.macros.push_back(id);
+        }
     }
 
     fn next(&self, ms: c_int) -> Result<Option<Page>> {
@@ -211,8 +223,21 @@ impl light::Port for Device {
             if let Some(page) = what.answer(&page)? {
                 return Ok(page);
             }
+            self.keep(&page);
             skipped.push(page[0]);
         }
+    }
+
+    fn macro_key(&mut self, wait: Duration) -> Result<Option<u8>> {
+        let end = Instant::now() + wait;
+        while self.macros.is_empty() {
+            let left = end.saturating_duration_since(Instant::now()).as_millis() as c_int;
+            match self.next(left)? {
+                Some(page) => self.keep(&page),
+                None => break,
+            }
+        }
+        Ok(self.macros.pop_front())
     }
 }
 

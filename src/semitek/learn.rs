@@ -129,6 +129,10 @@ mod tests {
             }
             Ok(sealed(page))
         }
+
+        fn macro_key(&mut self, _: Duration) -> Result<Option<u8>> {
+            Ok(None)
+        }
     }
 
     fn play(ignores: std::ops::Range<usize>) -> (Result<()>, String) {

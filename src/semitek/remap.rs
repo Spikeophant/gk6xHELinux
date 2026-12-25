@@ -4,7 +4,7 @@
 //! is from GK6X (MIT) and the firmware in wgwoods' notes, see PROTOCOL.md.
 use super::keys::numbered;
 use super::light::{Port, Write, finish, known};
-use super::macros;
+use super::macros::{self, Press};
 use crate::layout::BASE;
 use crate::{Result, hex, keymap};
 use serde_json::Value;
@@ -57,6 +57,7 @@ impl fmt::Debug for KeyBlock {
 /// Checked tables, in the order they are written.
 pub struct Change {
     tables: Vec<(Map, Vec<u8>)>,
+    macros: Vec<Vec<Press>>,
     phrase: &'static str,
 }
 
@@ -104,7 +105,7 @@ impl Change {
             *action = stored(*action)?;
         }
         let phrase = phrase(if fn_map { &[] } else { &changes })?;
-        Ok(Self { tables: vec![(map, table(map, &changes)?)], phrase })
+        Ok(Self { tables: vec![(map, table(map, &changes)?)], macros: vec![], phrase })
     }
 
     /// A whole layer: "keys" and "fn" with KEY: ACTION or KEY: "macro:NAME", and
@@ -143,13 +144,15 @@ impl Change {
                 .collect()
         };
         let (plain, combos) = (changes("keys")?, changes("fn")?);
+        let macros = macros::all(&named)?;
         Ok(Self {
             // Macros first, so no key ever points to one that is not there.
             tables: vec![
-                (Map::Macros, macros::table(&named)?),
+                (Map::Macros, macros::table(&macros)),
                 (Map::Fn, table(Map::Fn, &combos)?),
                 (Map::Plain, table(Map::Plain, &plain)?),
             ],
+            macros,
             phrase: phrase(&plain)?,
         })
     }
@@ -160,28 +163,17 @@ impl Change {
 }
 
 /// Keys and Fn combos for the driver layer, which holds them only while it is on.
+/// Its macro keys only tell the computer their number, which then has to play them.
 #[derive(Default)]
 pub struct LiveKeys {
     pub(super) blocks: Vec<KeyBlock>,
-    /// Keys that would play a macro. There the computer has to do that, so they
-    /// keep their built-in function.
-    pub without_macro: usize,
+    pub(super) macros: Vec<Vec<Press>>,
 }
 
 impl Change {
-    pub fn live(&self) -> LiveKeys {
-        let mut out = LiveKeys::default();
-        for (map, table) in self.tables.iter().filter(|t| t.0 != Map::Macros) {
-            let mut table = table.clone();
-            for key in table.as_chunks_mut::<4>().0 {
-                if u32::from_le_bytes(*key) >> 16 == 0x0a01 {
-                    *key = BUILT_IN.to_le_bytes();
-                    out.without_macro += 1;
-                }
-            }
-            out.blocks.extend(blocks(*map, &table));
-        }
-        out
+    pub fn live(self) -> LiveKeys {
+        let tables = self.tables.iter().filter(|t| t.0 != Map::Macros);
+        LiveKeys { blocks: tables.flat_map(|(map, table)| blocks(*map, table)).collect(), macros: self.macros }
     }
 }
 
@@ -344,10 +336,10 @@ mod tests {
     }
 
     #[test]
-    fn live_keys_have_no_macros() {
+    fn live_keys() {
         let file = serde_json::from_str(include_str!("../../layers/gk64-example.json")).unwrap();
         let live = Change::layer(&file).unwrap().live();
-        assert_eq!((live.blocks.len(), live.without_macro), (16, 2));
+        assert_eq!((live.blocks.len(), live.macros.len()), (16, 2));
         let mut set = vec![];
         for block in &live.blocks {
             let page = Write::LiveKeys(*block).request().unwrap();
@@ -359,8 +351,8 @@ mod tests {
                 }
             }
         }
-        // Fn+M is mute, and Caps Lock is Escape.
-        assert_eq!(set, [(2, 22, [0xe2, 0, 0, 3]), (1, 62, [0, 0x29, 0, 2])]);
+        // Fn+C and Fn+H are macros, Fn+M is mute, and Caps Lock is Escape.
+        assert_eq!(set, [(2, 12, [1, 0, 1, 10]), (2, 17, [0, 0, 1, 10]), (2, 22, [0xe2, 0, 0, 3]), (1, 62, [0, 0x29, 0, 2])]);
         let change = Change::layer(&file).unwrap();
         let one = blocks(Map::Macros, &change.tables[0].1).next().unwrap();
         assert!(Write::LiveKeys(one).request().is_err());

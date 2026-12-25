@@ -1,5 +1,6 @@
 //! Live lighting on the driver layer, which GK6X says works only while a
 //! program is connected. Sends nothing that is known to change a saved layer.
+use super::macros::Press;
 use super::remap::{KeyBlock, LiveKeys, Map};
 use super::saved::Block;
 use super::{Link, identify, packet_crc};
@@ -58,6 +59,19 @@ pub enum Write {
     StoreKeys(KeyBlock),
     /// Keys of the driver layer, gone when that ends. Not stored.
     LiveKeys(KeyBlock),
+    /// What a macro holds down now, besides the keys that are really down.
+    Hold(Held),
+}
+
+/// A key, or 0 for none, and modifiers.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Held(pub(super) Press);
+
+/// Without the key, since errors show this and macros may be private.
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("..")
+    }
 }
 
 impl Write {
@@ -74,6 +88,7 @@ impl Write {
             Write::EraseLighting => [0x21, LAYER3],
             Write::StoreLighting(_) => [0x27, LAYER3],
             Write::EraseKeys(_) => [0x21, LAYER3],
+            Write::Hold(_) => [0x15, 2],
             Write::LiveKeys(KeyBlock { map: Map::Plain, .. }) => [0x16, 1],
             Write::LiveKeys(KeyBlock { map: Map::Fn, .. }) => [0x16, 2],
             Write::LiveKeys(_) => return Err(Error::other("The driver layer holds no macros")),
@@ -102,6 +117,9 @@ impl Write {
             // Not at 5, as it is for lighting.
             page[4] = block.size;
             page[8..].copy_from_slice(&block.data);
+        }
+        if let Write::Hold(Held((key, modifiers))) = self {
+            page[8..10].copy_from_slice(&[modifiers, key]);
         }
         if let Write::LiveKeys(block) = self {
             page[2..4].copy_from_slice(&block.offset.to_le_bytes());
@@ -137,7 +155,7 @@ impl Write {
         Duration::from_millis(match self {
             Write::EraseLighting | Write::EraseKeys(_) => 5000,
             Write::Base | Write::Driver | Write::Layer3 | Write::Ping | Write::StoreLighting(_) | Write::StoreKeys(_) => 1000,
-            Write::Live | Write::LiveKeys(_) => 250,
+            Write::Live | Write::LiveKeys(_) | Write::Hold(_) => 250,
             Write::Light { .. } | Write::Show => 120,
         })
     }
@@ -149,8 +167,9 @@ impl Write {
             return Err(Error::other(format!("{self:?}: answer with a wrong checksum")));
         }
         let want = self.request()?;
-        // The keyboard also reports changes of the layer, so there both must match.
-        let same = page[0] == want[0] && (page[0] != 0x0b || page[1] == want[1]);
+        // The keyboard also reports changes of the layer (0b) and keys (15) by itself,
+        // so there both must match.
+        let same = page[0] == want[0] && (![0x0b, 0x15].contains(&page[0]) || page[1] == want[1]);
         Ok(same.then_some(*page))
     }
 }
@@ -158,6 +177,14 @@ impl Write {
 pub trait Port: Link {
     /// Sends it and waits for its answer.
     fn write(&mut self, what: Write) -> Result<Page>;
+
+    /// Number of a macro whose key went down, if that happens within `wait`.
+    fn macro_key(&mut self, wait: Duration) -> Result<Option<u8>>;
+}
+
+/// Which macro key went down, if the packet says so. Says nothing about other keys.
+pub(super) fn macro_down(page: &Page) -> Option<u8> {
+    (page[..2] == [0x18, 1] && page[3] == 1 && page[6..8] == packet_crc(page)).then_some(page[2])
 }
 
 /// The driver layer while it is on. Made only by `with_lights`, which leaves it again.
@@ -215,6 +242,21 @@ impl<P: Port> Lights<'_, P> {
             self.paint(Write::Show)?;
         }
         self.shown = Some(*picture);
+        Ok(())
+    }
+
+    /// Types a macro. All its keys are up again at the end, also after an error.
+    fn play(&mut self, presses: &[Press]) -> Result<()> {
+        for &press in presses {
+            if self.pinged.elapsed() > Duration::from_millis(200) {
+                self.ping()?;
+            }
+            let down = self.paint(Write::Hold(Held(press)));
+            (self.pause)(STEP);
+            let up = self.paint(Write::Hold(Held((0, 0))));
+            down.and(up)?;
+            (self.pause)(STEP);
+        }
         Ok(())
     }
 
@@ -363,6 +405,8 @@ pub enum Ended {
 const TICK: Duration = Duration::from_millis(200);
 /// The same while the picture moves. Leaves the keyboard some time for typing.
 const MOVING: Duration = Duration::from_millis(20);
+/// Between a key of a macro going down, up, and the next.
+const STEP: Duration = Duration::from_millis(10);
 /// The driver layer is said to last about 2 s without a ping.
 const LAPSE: Duration = Duration::from_millis(1500);
 
@@ -397,7 +441,15 @@ fn stream_to(
                 }
                 Next::Stop => break Ended::Stopped,
             };
-            lights.rest(wait);
+            if keys.macros.is_empty() {
+                lights.rest(wait);
+            } else if let Some(id) = lights.dev.macro_key(wait)?
+                && let Some(presses) = keys.macros.get(usize::from(id))
+            {
+                lights.play(presses)?;
+                // That can take a second, which is no sleep.
+                last = clock();
+            }
             let now = clock();
             if now.saturating_sub(last) > LAPSE {
                 break Ended::Lapsed;
@@ -455,6 +507,8 @@ pub(super) mod fake {
         pub refuse: bool,
         pub waited: std::rc::Rc<Cell<Duration>>,
         pub first_write: Option<Duration>,
+        /// Macro keys that go down, one at each look.
+        pub keys: Vec<Option<u8>>,
     }
 
     pub fn sealed(mut page: Page) -> Page {
@@ -490,13 +544,17 @@ pub(super) mod fake {
             }
             let mut page = what.request()?;
             match page[0] {
-                0x1a | 0x16 => page[2] = u8::from(!self.refuse),
+                0x1a | 0x16 | 0x15 => page[2] = u8::from(!self.refuse),
                 0x21 => page[1] = 0,
                 0x27 => page[1] = u8::from(!self.refuse),
                 0x22 | 0x25 | 0x31 => page[1] = u8::from(self.refuse),
                 _ => (),
             }
             Ok(sealed(page))
+        }
+
+        fn macro_key(&mut self, _: Duration) -> Result<Option<u8>> {
+            Ok(if self.keys.is_empty() { None } else { self.keys.remove(0) })
         }
     }
 }
@@ -646,6 +704,56 @@ mod tests {
         // Pulled out: every write fails from then on.
         let mut board = Board { model: 9, fail: (26..999).collect(), ..Default::default() };
         assert!(streamed(&mut board, None, 99, 50).is_err());
+    }
+
+    #[test]
+    fn macros_play_on_the_driver_layer() {
+        let file = r#"{"fn": {"h": "macro:x"}, "macros": {"x": {"type": "Hi"}}}"#;
+        let live = || super::super::remap::Change::layer(&serde_json::from_str(file).unwrap()).unwrap().live();
+        let play = |board: &mut Board| {
+            let mut ticks = 0;
+            stream_to(board, |_| (), || Duration::ZERO, || false, &live(), || {
+                ticks += 1;
+                if ticks == 6 { Next::Stop } else { Next::Same }
+            })
+        };
+        let held = |board: &Board| -> Vec<Press> {
+            board.sent.iter().filter_map(|w| if let Write::Hold(Held(p)) = w { Some(*p) } else { None }).collect()
+        };
+        // Macro 5 does not exist.
+        let mut board = Board { model: 9, keys: vec![None, Some(5), Some(0)], ..Default::default() };
+        play(&mut board).unwrap();
+        assert_eq!(held(&board), [(0x0b, 2), (0, 0), (0x0c, 0), (0, 0)]);
+        let first = board.sent.iter().position(|w| matches!(w, Write::Hold(_))).unwrap();
+        let page = board.sent[first].request().unwrap();
+        assert_eq!((page[..6].to_vec(), &page[8..11]), (vec![0x15, 2, 0, 0, 0, 0], &[2, 0x0b, 0][..]));
+        assert_eq!(format!("{:?}", board.sent[first]), "Hold(..)");
+
+        // A key that cannot be pressed is let go of all the same.
+        let fail = (0..RESENDS as usize).map(|n| first + n * 2).collect();
+        let mut board = Board { model: 9, keys: vec![None, None, Some(0)], fail, ..Default::default() };
+        assert!(play(&mut board).is_err());
+        assert_eq!(held(&board).last(), Some(&(0, 0)));
+        assert_eq!(board.sent.last(), Some(&Write::Base));
+    }
+
+    #[test]
+    fn only_macro_keys_going_down_are_seen() {
+        let packet = |head: [u8; 4]| {
+            let mut page = [0; 64];
+            page[..4].copy_from_slice(&head);
+            sealed(page)
+        };
+        assert_eq!(macro_down(&packet([0x18, 1, 7, 1])), Some(7));
+        // Up, a key that is not a macro, and a report of all keys.
+        for other in [[0x18, 1, 7, 0], [0x18, 4, 7, 1], [0x15, 4, 7, 1]] {
+            assert_eq!(macro_down(&packet(other)), None);
+        }
+        let mut broken = packet([0x18, 1, 7, 1]);
+        broken[2] = 8;
+        assert_eq!(macro_down(&broken), None);
+        // A report of keys is no answer to a macro either.
+        assert_eq!(Write::Hold(Held((4, 0))).answer(&packet([0x15, 4, 0, 0])).unwrap(), None);
     }
 
     #[test]

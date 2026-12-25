@@ -21,7 +21,7 @@ const DELAY: u8 = 3;
 const SHIFT: u8 = 2;
 
 /// HID usage, or 0 for modifiers alone, and modifier bits.
-type Press = (u8, u8);
+pub(super) type Press = (u8, u8);
 
 /// What a key does that plays macro `id`.
 pub(super) fn play(id: usize) -> Result<u32> {
@@ -108,13 +108,13 @@ fn image(id: usize, presses: &[Press]) -> Vec<u8> {
 }
 
 /// All macros. The number of each is its place here.
-pub(super) fn table(named: &[(&String, &Value)]) -> Result<Vec<u8>> {
-    let mut out = vec![];
-    for (id, (name, what)) in named.iter().enumerate() {
-        play(id)?;
-        out.extend(image(id, &presses(name, what)?));
-    }
-    Ok(out)
+pub(super) fn all(named: &[(&String, &Value)]) -> Result<Vec<Vec<Press>>> {
+    let each = named.iter().enumerate();
+    each.map(|(id, (name, what))| play(id).and_then(|_| presses(name, what))).collect()
+}
+
+pub(super) fn table(macros: &[Vec<Press>]) -> Vec<u8> {
+    macros.iter().enumerate().flat_map(|(id, presses)| image(id, presses)).collect()
 }
 
 #[cfg(test)]

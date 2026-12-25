@@ -114,10 +114,7 @@ fn main() -> io::Result<()> {
             let (mut busctl, messages) = watch::listen(Some)?;
             println!("Lighting the keyboard with {}. Ctrl+C ends this.", theme.name());
             if let Some(file) = layer {
-                println!("Using the keys and Fn combos of {file} meanwhile.");
-            }
-            if keys.without_macro > 0 {
-                println!("{} macro keys do not work while the lights are on.", keys.without_macro);
+                println!("Using the keys, Fn combos and macros of {file} meanwhile.");
             }
             let over = || STOP.load(Ordering::Relaxed);
             let mut lights = lights::Lights::new(&theme, messages);

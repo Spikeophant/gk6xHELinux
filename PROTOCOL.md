@@ -711,9 +711,12 @@ Live lighting, 2026-12-25: one 1a 01 went unanswered for 250 ms during a ripple 
 the owner's run. 240 moving pictures and four more ripples after that had no such error. Why is
 unknown. Parts are now sent up to 4 times.
 
-Keys of the driver layer, not run live yet: 16 01 keys and 16 02 Fn combos, LE16 offset
+Keys of the driver layer, confirmed by the owner on 2026-12-25: 16 01 keys and 16 02 Fn combos, LE16 offset
 at 2, size at 5, good if byte 2 of the answer is 1. RAM only, and that firmware loads the
-tables anew at each change of layer. Macro keys only send an 18 to the computer there.
+tables anew at each change of layer. Macro keys only tell the computer there: 18 01, id,
+and 1 down or 0 up. It plays them with 15 02: modifiers at 8 and up to 4 usages at 9,
+until the next 15 02. In that firmware these are kept apart from the keys that are really
+down. Not run live yet. 15 04 and 18 04 tell which keys are pressed and are never used.
 
 Vendor shortcuts for this model, only Fn+R tried: Fn+Q driver layer, Fn+W, E, R layers 1
 to 3, Fn+[ and ] effects, Fn+Esc+Q clears all settings.

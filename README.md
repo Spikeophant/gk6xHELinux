@@ -195,7 +195,7 @@ systemctl --user enable --now gk68-notify
 CyberPastel if no file is named. A message from any app sends a ripple over the
 keyboard, and Escape stays green until all are dismissed. What they say is not used.
 Keys stored on the keyboard's own layers do not work meanwhile. Add `--keys LAYER_FILE`
-to use the keys and Fn combos of a file like `layers/gk64-example.json`, but not its macros. The lighting saved on the keyboard is not changed and
+to use the keys, Fn combos and macros of a file like `layers/gk64-example.json`. The lighting saved on the keyboard is not changed and
 comes back when it stops, on the base layer. To start it at login:
 
 ```fish
