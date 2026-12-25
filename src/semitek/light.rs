@@ -1,6 +1,6 @@
 //! Live lighting on the driver layer, which GK6X says works only while a
 //! program is connected. Sends nothing that is known to change a saved layer.
-use super::remap::KeyBlock;
+use super::remap::{KeyBlock, Map};
 use super::saved::Block;
 use super::{Link, identify, packet_crc};
 use crate::{Page, Result, hex};
@@ -49,8 +49,8 @@ pub enum Write {
     /// Erases the lighting of layer 3, not its keys.
     EraseLighting,
     StoreLighting(Block),
-    /// Erases the keys of layer 3, so they are the built-in ones.
-    EraseKeys,
+    /// Erases the keys or Fn combos of layer 3, so they are the built-in ones.
+    EraseKeys(Map),
     StoreKeys(KeyBlock),
 }
 
@@ -67,8 +67,9 @@ impl Write {
             Write::Layer3 => [0x0b, LAYER3],
             Write::EraseLighting => [0x21, LAYER3],
             Write::StoreLighting(_) => [0x27, LAYER3],
-            Write::EraseKeys => [0x21, LAYER3],
-            Write::StoreKeys(_) => [0x22, LAYER3],
+            Write::EraseKeys(_) => [0x21, LAYER3],
+            Write::StoreKeys(KeyBlock { map: Map::Plain, .. }) => [0x22, LAYER3],
+            Write::StoreKeys(KeyBlock { map: Map::Fn, .. }) => [0x31, LAYER3],
         };
         page[..2].copy_from_slice(&head);
         if self == Write::Live {
@@ -79,8 +80,11 @@ impl Write {
             // The kind of data. 1 is keys and 4 is macros.
             page[2] = 6;
         }
-        if self == Write::EraseKeys {
-            page[2] = 1;
+        if let Write::EraseKeys(map) = self {
+            page[2] = match map {
+                Map::Plain => 1,
+                Map::Fn => 7,
+            };
         }
         if let Write::StoreKeys(block) = self {
             page[2..4].copy_from_slice(&block.offset.to_le_bytes());
@@ -117,7 +121,7 @@ impl Write {
     /// ready for it, and is tried again, so that waits less.
     pub(super) fn patience(self) -> Duration {
         Duration::from_millis(match self {
-            Write::EraseLighting | Write::EraseKeys => 5000,
+            Write::EraseLighting | Write::EraseKeys(_) => 5000,
             Write::Base | Write::Driver | Write::Layer3 | Write::Ping | Write::StoreLighting(_) | Write::StoreKeys(_) => 1000,
             Write::Live | Write::Light { .. } | Write::Show => 250,
         })
@@ -435,7 +439,7 @@ pub(super) mod fake {
                 0x1a => page[2] = u8::from(!self.refuse),
                 0x21 => page[1] = 0,
                 0x27 => page[1] = u8::from(!self.refuse),
-                0x22 => page[1] = u8::from(self.refuse),
+                0x22 | 0x31 => page[1] = u8::from(self.refuse),
                 _ => (),
             }
             Ok(sealed(page))

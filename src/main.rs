@@ -133,8 +133,9 @@ fn main() -> Result<()> {
             let picture = semitek::keys::themed(&theme);
             semitek::saved::save(&mut dev, &picture, std::thread::sleep, &mut io::stdout())?;
         }
-        [cmd, changes @ .., flag] if cmd == "semitek-keys" && flag == "--write" => {
-            let keys = semitek::remap::Keys::parse(changes)?;
+        [cmd, changes @ .., flag] if (cmd == "semitek-keys" || cmd == "semitek-fn") && flag == "--write" => {
+            use semitek::remap::{Keys, Map};
+            let keys = Keys::parse(if cmd == "semitek-fn" { Map::Fn } else { Map::Plain }, changes)?;
             let mut dev = semitek::Device::open()?;
             ignore_signals();
             let confirm = |phrase: &str| confirm_typed(phrase, 60, |line| live_switch::same_typed(line, phrase));
@@ -511,7 +512,7 @@ fn main() -> Result<()> {
                  | switch-set I mechanical|magnetic | switch-restore FILE \
                  | switch-all mechanical|magnetic \
                  | keymap FILE [--layer 0-3] KEY=ACTION... \
-                 | semitek-identity | semitek-light-test --write | semitek-map --write | semitek-learn --write | semitek-theme FILE --write | semitek-save FILE --write | semitek-counts | semitek-keys KEY=ACTION... --write | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | if68-picture-test --write | if68-live-test --write | if68-switch-test --write | if68-erase-test --write | key-set KEY=ACTION... | key-restore FILE \
+                 | semitek-identity | semitek-light-test --write | semitek-map --write | semitek-learn --write | semitek-theme FILE --write | semitek-save FILE --write | semitek-counts | semitek-keys KEY=ACTION... --write | semitek-fn KEY=ACTION... --write | if68-read | if68-test --write | if68-restore FILE | if68-screen-open --write | if68-clock --write | if68-picture-test --write | if68-live-test --write | if68-switch-test --write | if68-erase-test --write | key-set KEY=ACTION... | key-restore FILE \
                  | fn-test --write | fn-set [--mac] KEY=ACTION... | fn-restore FILE",
             ));
         }

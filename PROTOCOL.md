@@ -691,11 +691,15 @@ Escape, which moved all from K on by one. Moved back, all 64 match the vendor's 
 this model, and the same 64 have counts.
 
 Keys of layer 3, from GK6X and that firmware. The owner stored Caps Lock as Escape on
-2026-12-25: all blocks were accepted and the layer typed. That Caps Lock then sends
-Escape is not confirmed yet. 21 04 01 erases
+2026-12-25: all blocks were accepted and the layer typed. Caps Lock then sent
+Escape there, and still Caps Lock on the base layer. 21 04 01 erases
 them, then 22 04 with LE16 offset at 2 and size at 4 (not 5), 14 LE32 keys each, 112 in
 all. 22 00 is the good answer, 02 and 03 are failures, and busy gets no answer. Values:
 ffffffff built in, 0200UUMM a HID usage and modifier bits, 02000000 nothing, 030000MM media.
+
+Fn combos of layer 3, not yet run live: the same with 21 04 07 and 31 04. In that firmware
+a combo left at ffffffff is the built-in one, and Fn+Q, W, E and R are such combos
+(0a060001 to 4), so ours never replace those four.
 
 Vendor shortcuts for this model, only Fn+R tried: Fn+Q driver layer, Fn+W, E, R layers 1
 to 3, Fn+[ and ] effects, Fn+Esc+Q clears all settings.

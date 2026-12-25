@@ -65,7 +65,8 @@ with evidence, distinguishing vendor code from actual wired observations.
   theme there with the same writes. semitek-save
   (21, 27, 0b 04) replaces the lighting of layer 3 only. semitek-counts reads 04 01.
   semitek-keys (21, 22, 0b 04) replaces the keys of layer 3 only, and undoes that unless
-  a phrase is typed.
+  a phrase is typed. semitek-fn (21, 31, 0b 04) does so for its Fn combos, never Fn
+  with Q, W, E or R, which change the layer.
   Never send 04 02 or 04 04, they clear counters. Key press packets (15, 18) are never
   shown. The owner approved on 2026-12-25 writing the saved
   layers of the GK64 without a backup, since no way to read them is known. The
