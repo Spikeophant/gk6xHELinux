@@ -53,6 +53,27 @@ pub fn keys() -> impl Iterator<Item = (usize, u32)> {
     })
 }
 
+/// Width of every key in the order of RUNS, in quarters of a key. A row has 60.
+const WIDTHS: [&[u8]; 5] = [
+    &[4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 8],
+    &[6, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 6],
+    &[7, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 9],
+    &[8, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4],
+    &[5, 5, 5, 25, 4, 4, 4, 4, 4],
+];
+
+/// Light and middle of every key, in keys from the top left corner.
+pub fn places() -> impl Iterator<Item = (usize, f32, f32)> {
+    let middles = WIDTHS.iter().enumerate().flat_map(|(row, widths)| {
+        widths.iter().scan(0, move |left, &wide| {
+            let middle = f32::from(*left) + f32::from(wide) / 2.0;
+            *left += wide;
+            Some((middle / 4.0, row as f32 + 0.5))
+        })
+    });
+    keys().zip(middles).map(|((light, _), (x, y))| (light, x, y))
+}
+
 /// A theme for the GK68 on the keys that are here too, which is all of them.
 pub fn themed(theme: &Theme) -> Picture {
     let mut out = DARK;
@@ -76,6 +97,18 @@ mod tests {
         all.sort_by_key(|k| k.1);
         all.dedup_by_key(|k| k.1);
         assert_eq!(all.len(), 64);
+    }
+
+    #[test]
+    fn places_match_the_board() {
+        assert!(WIDTHS.iter().all(|row| row.iter().sum::<u8>() == 60));
+        let all: Vec<_> = places().collect();
+        assert_eq!(all.len(), 64);
+        let place = |light| all.iter().find(|p| p.0 == light).map(|p| (p.1, p.2)).unwrap();
+        assert_eq!((place(0), place(14)), ((0.5, 0.5), (14.0, 0.5)));
+        // Q, Enter, Z, Space, Right.
+        assert_eq!((place(24), place(58)), ((2.0, 1.5), (13.875, 2.5)));
+        assert_eq!((place(68), place(94), place(102)), ((2.5, 3.5), (6.875, 4.5), (14.5, 4.5)));
     }
 
     #[test]

@@ -22,8 +22,10 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   all keys (src/semitek/keys.rs). `semitek-theme FILE --write` shows a theme for 20 s and
   ran on 2026-12-25. `gk68-notify lights` (gk68-lights.service)
   keeps a theme on. Live on 2026-12-25: it stepped aside for semitek-identity and stopped
-  cleanly. Not tried: replug, sleep, typing while it starts, hours of running. Next are
-  notifications, then music. The lights go
+  cleanly. Not tried: replug, sleep, typing while it starts, hours of running. It also ripples for each
+  message, with Escape green until dismissed (not seen live yet). While it runs the keyboard is
+  on the driver layer, so keys stored on layer 3 do not work. Next: load a layer file there
+  (16 01, 16 02, RAM only), then music. The lights go
   back to the saved ones since they are turned off first.
   68s with the same protocol can follow.
 
@@ -32,7 +34,8 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   numbers are known. `semitek-keys KEY=ACTION... --write` stored
   Caps Lock as Escape on layer 3, and it works.
   `semitek-fn KEY=ACTION... --write` does Fn combos there, and it works.
-  `semitek-layer FILE --write` does keys, Fn and macros together, macros not run live yet. See
+  `semitek-layer FILE --write` does keys, Fn and macros together, and all of it works
+  (the owner, 2026-12-25). See
   layers/gk64-example.json. Next: notifications, music, the window.
 
 ## Ideas from the owner, 2026-12-25

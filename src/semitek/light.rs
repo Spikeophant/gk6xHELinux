@@ -30,6 +30,10 @@ const ESCAPE: usize = 0;
 /// The base layer is 1.
 const LAYER3: u8 = 4;
 const FRAMES: u32 = 30;
+/// Pictures of the moving test. The tests try an error at every packet of it.
+const MOVES: u32 = if cfg!(test) { 12 } else { 240 };
+/// Times that a part of a picture is sent at most.
+const RESENDS: u32 = 4;
 const TRIES: u32 = 8;
 
 /// The only writes there are, each with every byte fixed or checked here.
@@ -123,7 +127,8 @@ impl Write {
         Duration::from_millis(match self {
             Write::EraseLighting | Write::EraseKeys(_) => 5000,
             Write::Base | Write::Driver | Write::Layer3 | Write::Ping | Write::StoreLighting(_) | Write::StoreKeys(_) => 1000,
-            Write::Live | Write::Light { .. } | Write::Show => 250,
+            Write::Live => 250,
+            Write::Light { .. } | Write::Show => 120,
         })
     }
 
@@ -151,9 +156,24 @@ pub struct Lights<'a, P> {
     pause: &'a dyn Fn(Duration),
     shown: Option<Picture>,
     pinged: Instant,
+    /// Times that a part of a picture went unanswered.
+    missed: u32,
 }
 
 impl<P: Port> Lights<'_, P> {
+    /// A part of a picture, or its end. On 2026-12-25 the keyboard left one of them
+    /// unanswered now and then while it moved. Sending the same again changes nothing.
+    fn paint(&mut self, what: Write) -> Result<()> {
+        for _ in 1..RESENDS {
+            match self.dev.write(what) {
+                Ok(page) => return accepted(page),
+                Err(_) => self.missed += 1,
+            }
+            self.ping()?;
+        }
+        accepted(self.dev.write(what)?)
+    }
+
     fn ping(&mut self) -> Result<()> {
         self.dev.write(Write::Ping)?;
         self.pinged = Instant::now();
@@ -177,12 +197,12 @@ impl<P: Port> Lights<'_, P> {
         for part in 0..PARTS {
             let colors = part_of(picture, part);
             if old.as_ref().is_none_or(|old| part_of(old, part) != colors) {
-                accepted(self.dev.write(Write::Light { part: part as u8, colors })?)?;
+                self.paint(Write::Light { part: part as u8, colors })?;
                 changed = true;
             }
         }
         if changed {
-            accepted(self.dev.write(Write::Show)?)?;
+            self.paint(Write::Show)?;
         }
         self.shown = Some(*picture);
         Ok(())
@@ -254,7 +274,7 @@ pub fn with_lights<P: Port, O: Out>(
     writeln!(out, "Hands off the keyboard for 3 seconds")?;
     // A key that is down during the switch could stay down, also the Enter that started this.
     pause(Duration::from_secs(3));
-    let mut lights = Lights { dev, pause: &pause, shown: None, pinged: Instant::now() };
+    let mut lights = Lights { dev, pause: &pause, shown: None, pinged: Instant::now(), missed: 0 };
     // Dark at the end: the owner saw the last picture stay on, and a reactive effect
     // may only redraw the keys that are pressed.
     let shown = lights.enter(out).and_then(|()| body(&mut lights, out)).and_then(|()| lights.show(&DARK));
@@ -286,6 +306,16 @@ pub fn test(dev: &mut impl Port, pause: impl Fn(Duration), out: &mut impl Out) -
             let rate = f64::from(FRAMES) / start.elapsed().as_secs_f64().max(1e-6);
             writeln!(out, "Changing {name}: {rate:.1} pictures per second")?;
         }
+        // A bar that wanders, with rests like those of gk68-notify.
+        lights.show(&DARK)?;
+        let before = lights.missed;
+        for frame in 0..MOVES {
+            let mut next = DARK;
+            next[frame as usize * 3 % LIGHTS..].iter_mut().take(20).for_each(|light| *light = CYAN);
+            lights.show(&next)?;
+            lights.rest(MOVING);
+        }
+        writeln!(out, "Moving: {} pictures, {} parts sent again", MOVES, lights.missed - before)?;
         Ok(())
     })
 }
@@ -321,6 +351,8 @@ pub enum Ended {
 
 /// How often `next` is asked and the keyboard hears from us.
 const TICK: Duration = Duration::from_millis(200);
+/// The same while the picture moves. Leaves the keyboard some time for typing.
+const MOVING: Duration = Duration::from_millis(20);
 /// The driver layer is said to last about 2 s without a ping.
 const LAPSE: Duration = Duration::from_millis(1500);
 
@@ -339,12 +371,19 @@ fn stream_to(
             if wanted() {
                 break Ended::Wanted;
             }
-            match next() {
-                Next::Same => lights.ping()?,
-                Next::Show(picture) => lights.show(&picture)?,
+            let wait = match next() {
+                Next::Same => {
+                    lights.ping()?;
+                    TICK
+                }
+                // The next one may follow at once.
+                Next::Show(picture) => {
+                    lights.show(&picture)?;
+                    MOVING
+                }
                 Next::Stop => break Ended::Stopped,
-            }
-            lights.rest(TICK);
+            };
+            lights.rest(wait);
             let now = clock();
             if now.saturating_sub(last) > LAPSE {
                 break Ended::Lapsed;
@@ -469,7 +508,7 @@ mod tests {
         assert_eq!(board.sent[..2], [Write::Ping, Write::Driver]);
         assert_eq!(board.sent.last(), Some(&Write::Base));
         assert_eq!(board.sent.iter().filter(|w| **w == Write::Base).count(), 1);
-        assert_eq!(board.sent.iter().filter(|w| **w == Write::Show).count(), 2 + 30 + 2 + 30 + 1);
+        assert_eq!(board.sent.iter().filter(|w| **w == Write::Show).count(), 2 + 30 + 2 + 30 + 1 + MOVES as usize + 1);
         assert!(out.contains("Back on the base layer") && out.contains("per second"));
     }
 
@@ -490,12 +529,26 @@ mod tests {
         for at in 0..all - 1 {
             let mut board = Board { model: 9, fail: vec![at], ..Default::default() };
             let (result, out) = run(&mut board);
-            assert_eq!(result.is_ok(), at < enter, "{at}");
-            if at < enter {
+            let what = board.sent[at];
+            if at < 2 {
+                result.unwrap();
                 assert!(out.contains("Try 1") && !out.contains("Try 2"), "{out}");
+            } else if matches!(what, Write::Light { .. } | Write::Show) {
+                // The same again after a ping, and nothing is lost.
+                result.unwrap();
+                assert_eq!(board.sent[at + 1..at + 3], [Write::Ping, what], "{at}");
+                assert_eq!(board.sent.len(), all + 2, "{at}");
             } else {
-                assert_eq!(board.sent.len(), at + 2, "stops at once");
+                assert!(result.is_err() && board.sent.len() == at + 2, "{at}: stops at once");
             }
+            assert_eq!(board.sent.last(), Some(&Write::Base), "{at}");
+        }
+        // A keyboard that answers pings but no pictures any more.
+        for at in [enter, enter + 1, all - 2] {
+            let again = (0..RESENDS as usize).map(|n| at + n * 2).collect();
+            let mut board = Board { model: 9, fail: again, ..Default::default() };
+            assert!(run(&mut board).0.is_err(), "{at}");
+            assert_eq!(board.sent.len(), at + 2 * RESENDS as usize, "{at}");
             assert_eq!(board.sent.last(), Some(&Write::Base), "{at}");
         }
         // The way back itself fails once, then for good.
@@ -522,7 +575,7 @@ mod tests {
             colors[5] = CYAN;
             assert_eq!(lights.dev.sent, [Write::Light { part: 9, colors }, Write::Show]);
             // After an error the next picture is sent whole.
-            lights.dev.fail = vec![2];
+            lights.dev.fail = (2..99).collect();
             assert!(lights.show(&DARK).is_err());
             lights.dev.sent.clear();
             lights.dev.fail.clear();

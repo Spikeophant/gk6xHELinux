@@ -192,7 +192,9 @@ systemctl --user enable --now gk68-notify
 ### GK64 lights (Semitek, 1ea7:0907)
 
 `gk68-notify lights [THEME_FILE]` keeps a theme on the keyboard while it runs,
-CyberPastel if no file is named. The lighting saved on the keyboard is not changed and
+CyberPastel if no file is named. A message from any app sends a ripple over the
+keyboard, and Escape stays green until all are dismissed. What they say is not used.
+Keys stored on the keyboard's own layers do not work meanwhile. The lighting saved on the keyboard is not changed and
 comes back when it stops, on the base layer. To start it at login:
 
 ```fish

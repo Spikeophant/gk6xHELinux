@@ -122,7 +122,7 @@ pub fn sample(fonts: &mut FontSystem, message: &Message, size: Size) -> Result<V
 }
 
 /// A message that is still in the tray.
-struct Note {
+pub struct Note {
     call: Call,
     number: Option<u32>,
     came: Moment,
@@ -132,10 +132,10 @@ struct Note {
 
 /// From old to new. The newest is the one that shows.
 #[derive(Default)]
-struct Notes(Vec<Note>);
+pub struct Notes(Vec<Note>);
 
 impl Notes {
-    fn take(&mut self, event: Event, came: Moment, since: Instant) {
+    pub fn take(&mut self, event: Event, came: Moment, since: Instant) {
         match event {
             Event::New(call, message) => {
                 self.0.push(Note { call, number: None, came, since, message });
@@ -155,10 +155,14 @@ impl Notes {
     }
 
     /// Returns whether any went away.
-    fn expire(&mut self, now: Instant) -> bool {
+    pub fn expire(&mut self, now: Instant) -> bool {
         let before = self.0.len();
         self.0.retain(|note| now.saturating_duration_since(note.since) < KEEP);
         self.0.len() != before
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     fn newest(&self) -> Option<(Moment, &Message)> {

@@ -108,11 +108,22 @@ fn main() -> io::Result<()> {
             for number in [1, 2, 15] {
                 unsafe { signal(number, stop as extern "C" fn(c_int) as usize) };
             }
+            let (mut busctl, messages) = watch::listen(Some)?;
             println!("Lighting the keyboard with {}. Ctrl+C ends this.", theme.name());
             let over = || STOP.load(Ordering::Relaxed);
-            let connect = || gk68::semitek::light::stream(lights::keep(&theme, &over));
+            let mut lights = lights::Lights::new(&theme, messages);
+            let connect = || {
+                lights.again();
+                gk68::semitek::light::stream(|| {
+                    if over() { gk68::semitek::light::Next::Stop } else { lights.next(std::time::Instant::now()) }
+                })
+            };
             lights::run(connect, &over, std::thread::sleep, &mut io::stdout());
-            Ok(())
+            // Ctrl+C reaches busctl too, so it may be gone first.
+            let lost = lights.over() && !over();
+            let _ = busctl.kill();
+            let _ = busctl.wait();
+            if lost { Err(Error::other("busctl ended, so no messages can be seen")) } else { Ok(()) }
         }
         ["names"] => {
             println!("Names of apps that notify, for watch. Ctrl+C ends this.");

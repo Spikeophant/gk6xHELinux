@@ -701,11 +701,15 @@ Fn combos of layer 3, confirmed by the owner on 2026-12-25 with Fn+M as mute: th
 a combo left at ffffffff is the built-in one, and Fn+Q, W, E and R are such combos
 (0a060001 to 4), so ours never replace those four.
 
-Macros of layer 3, from GK6X and that firmware, not yet run live: 21 04 04 erases them,
+Macros of layer 3, from GK6X and that firmware. The owner ran both of the example on 2026-12-25: 21 04 04 erases them,
 then 25 04 like the keys, 512 bytes for each macro: aa 55, CRC of the steps, number of
 steps, id, mode (1 play N times, 2 while held, 3 until pressed again), N. Steps of 4
 bytes: usage, modifiers, 1 down or 2 up, 1 key. Or LE16 ms, 0, 3 for a wait. A key with
 0a0100NN plays id NN. The firmware lets go of all keys when mode 1 ends. We use only that.
+
+Live lighting, 2026-12-25: one 1a 01 went unanswered for 250 ms during a ripple in
+the owner's run. 240 moving pictures and four more ripples after that had no such error. Why is
+unknown. Parts are now sent up to 4 times.
 
 Vendor shortcuts for this model, only Fn+R tried: Fn+Q driver layer, Fn+W, E, R layers 1
 to 3, Fn+[ and ] effects, Fn+Esc+Q clears all settings.
