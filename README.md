@@ -11,7 +11,7 @@ what comes from the vendor driver and what has been observed on hardware.
 
 ## Build
 
-Requirements: Rust 1.88+, Fedora's `libhidapi-hidraw.so.0`, and a wired GK68
+Requirements: Rust 1.89+, Fedora's `libhidapi-hidraw.so.0`, and a wired GK68
 for live commands.
 
 ```fish
@@ -146,6 +146,19 @@ of this computer. The window has a button for it. Both need the second line of `
 
 `gk68 if68-picture-test --write` replaces the first picture on the screen with a
 test picture. The other pictures may turn white. None of them can be saved.
+
+`gk68-notify watch` shows desktop notifications on the screen. Name apps after it to
+show only those. `gk68-notify names` prints the names of apps as they notify. If several
+arrive during an upload, only the newest is shown. To start it at login:
+
+```fish
+cargo install --locked --path notify --root ~/.local
+install -Dm 0644 gk68-notify.service ~/.config/systemd/user/gk68-notify.service
+systemctl --user daemon-reload
+systemctl --user enable --now gk68-notify
+```
+
+Emoji need a font in one color, such as Fedora's `google-noto-emoji-fonts`.
 
 `gk68-notify send APP TITLE BODY` shows a message in place of the first picture.
 Fn+O goes to the pictures. `gk68-notify preview FILE.ppm APP TITLE BODY` draws it

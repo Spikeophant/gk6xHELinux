@@ -257,7 +257,8 @@ pub fn save(path: &str, data: &Value) -> Result<()> {
 }
 
 /// A new file name under the user's state directory for the replaced setting.
-pub fn backup_path(prefix: &str) -> Result<String> {
+/// Private to the user. Made if it is not there.
+fn state_dir() -> Result<PathBuf> {
     let base = match (std::env::var("XDG_STATE_HOME"), std::env::var("HOME")) {
         (Ok(dir), _) if dir.starts_with('/') => PathBuf::from(dir),
         (_, Ok(home)) if home.starts_with('/') => PathBuf::from(home).join(".local/state"),
@@ -268,6 +269,28 @@ pub fn backup_path(prefix: &str) -> Result<String> {
         .recursive(true)
         .mode(0o700)
         .create(&dir)?;
+    Ok(dir)
+}
+
+/// Waits until no other program of ours uses the keyboard. Others, such as a
+/// browser, do not know about this. Dropping the file gives it back.
+fn take_turn(path: &std::path::Path, wait: Duration) -> Result<fs::File> {
+    let file = OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(path)?;
+    let end = std::time::Instant::now() + wait;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+            Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() >= end => {
+                return Err(io::Error::other("Another gk68 program is using the keyboard"));
+            }
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+pub fn backup_path(prefix: &str) -> Result<String> {
+    let dir = state_dir()?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(io::Error::other)?;
@@ -286,6 +309,18 @@ pub fn load(path: &str) -> Result<snapshot::Snapshot> {
 mod tests {
     use crate::snapshot::capture;
     use super::*;
+
+    #[test]
+    fn programs_take_turns() {
+        let path = std::env::temp_dir().join(format!("gk68-lock-{}", std::process::id()));
+        let first = take_turn(&path, Duration::ZERO).unwrap();
+        assert!(take_turn(&path, Duration::from_millis(60)).is_err());
+        let other = path.clone();
+        let waiting = std::thread::spawn(move || take_turn(&other, Duration::from_secs(10)).is_ok());
+        drop(first);
+        assert!(waiting.join().unwrap());
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn allowlist_and_checksum() {

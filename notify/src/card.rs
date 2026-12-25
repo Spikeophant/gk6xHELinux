@@ -23,6 +23,21 @@ fn tidy(text: &str) -> String {
     text.trim().chars().take(600).map(clean).collect()
 }
 
+/// The installed fonts, but not the color emoji font. Its format cannot be drawn
+/// here, and emoji would be left blank. Without it, a font in one color is used,
+/// such as Noto Emoji.
+pub fn fonts() -> FontSystem {
+    let mut fonts = FontSystem::new();
+    let color: Vec<_> = fonts
+        .db()
+        .faces()
+        .filter(|face| face.families.iter().any(|(name, _)| name == "Noto Color Emoji"))
+        .map(|face| face.id)
+        .collect();
+    color.into_iter().for_each(|id| fonts.db_mut().remove_face(id));
+    fonts
+}
+
 struct Canvas {
     size: Size,
     pixels: Vec<Rgb>,
@@ -103,7 +118,7 @@ mod tests {
 
     #[test]
     fn a_message_is_mostly_white_and_stays_inside() {
-        let mut fonts = FontSystem::new();
+        let mut fonts = fonts();
         let long = "word ".repeat(400);
         for message in [message("Signal", "Hello", "How are you?"), message(&long, &long, &long), message("", "", "")] {
             let pixels = draw(&mut fonts, &message, SIZE);
@@ -119,12 +134,23 @@ mod tests {
 
     #[test]
     fn title_and_body_do_not_overlap() {
-        let mut fonts = FontSystem::new();
+        let mut fonts = fonts();
         let ink = |title, body| inked(&draw(&mut fonts, &message("App", title, body), SIZE), 0..480);
         let mut ink = ink;
         let both = ink("A longer title that wraps", "Body");
         let (title, body, none) = (ink("A longer title that wraps", ""), ink("", "Body"), ink("", ""));
         assert_eq!(both - none, (title - none) + (body - none));
+    }
+
+    #[test]
+    fn emoji_are_drawn() {
+        let mut fonts = fonts();
+        // Only a computer with such a font can tell.
+        if !fonts.db().faces().any(|face| face.families.iter().any(|(name, _)| name == "Noto Emoji")) {
+            return;
+        }
+        let mut ink = |body| inked(&draw(&mut fonts, &message("App", "Hi", body), SIZE), 0..480);
+        assert!(ink("🔊") > ink("") + 50);
     }
 
     #[test]

@@ -383,8 +383,14 @@ fn visit<P: Port, L: Panel, T, O: Out>(
     let mut dev = connect()?;
     let old = via::read(&mut dev, board)?;
     let result = reach(&mut dev, &mut panel, pause, out).and_then(|mut panel| work(&mut panel, out));
-    drop(dev);
-    let (_, state) = read_again(&mut connect, board, pause)?;
+    // Without letting go, so that no other program changes something in between.
+    let state = match via::read(&mut dev, board) {
+        Ok(state) => state,
+        Err(_) => {
+            drop(dev);
+            read_again(&mut connect, board, pause)?.1
+        }
+    };
     if let Some(what) = differs(&state, &old) {
         save(&record(board, &old))?;
         return Err(Error::other(format!("This changed {what}. Restore the saved settings")));

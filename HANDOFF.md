@@ -12,17 +12,17 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   and 15 (knob) changed and were put back. 09 (store lighting) was accepted,
   but it stored unchanged values, but only stored unchanged values. New
   lighting set in the window then survived a replug, so 09 does store.
-- Tests: 144 library, 37 GUI, 3 notify, all passing.
+- Tests: 145 library, 37 GUI, 9 notify, all passing.
 
 ## Next
 1. The owner tries the Set screen clock button. The command `if68-clock --write`
    passed live on 2026-12-24 and the screen showed the right time.
-2. The owner runs `gk68-notify send` (`notify/`) and says how long it took, whether
-   it showed without Fn+O, and how it looks. White parts are not sent, because
-   10.5 seconds for a full picture is too slow.
-3. Then `gk68-notify watch`: read `busctl --user monitor --json=short` for Notify
-   calls to org.freedesktop.Notifications, for apps the owner picks.
-4. App rename. KeebPastel was suggested, the owner has not picked.
+2. The owner installs `gk68-notify.service` (README). `send` worked live on
+   2026-12-24, a bit slow. Still open: does a new picture show without Fn+O, from
+   the clock page and from the picture page?
+
+Parked by the owner on 2026-12-24, do not start: the app rename (KeebPastel was
+suggested), and after it an RPM.
 
 Later: Keychrons over VIA, older GK68s, multicolor effects.
 

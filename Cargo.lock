@@ -733,6 +733,7 @@ version = "0.1.0"
 dependencies = [
  "cosmic-text",
  "gk68",
+ "serde_json",
 ]
 
 [[package]]

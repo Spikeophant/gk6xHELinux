@@ -1,0 +1,14 @@
+[Unit]
+Description=Desktop notifications on the IF68 screen
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/gk68-notify watch
+Restart=on-failure
+RestartSec=10
+# A message being uploaded is finished first.
+TimeoutStopSec=30
+
+[Install]
+WantedBy=graphical-session.target

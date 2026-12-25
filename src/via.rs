@@ -4,7 +4,7 @@
 use crate::decode::usage;
 use crate::live_via::Write;
 use crate::screen::{Frame, LCD};
-use crate::{Page, Result, Usb, find};
+use crate::{Page, Result, Usb, find, state_dir, take_turn};
 use std::ffi::{CString, c_int, c_void};
 use std::io::Error;
 use std::path::PathBuf;
@@ -129,21 +129,27 @@ unsafe extern "C" {
     fn hid_read_timeout(dev: *mut c_void, buf: *mut u8, len: usize, ms: c_int) -> c_int;
 }
 
-pub struct Device(*mut c_void);
+pub struct Device {
+    ptr: *mut c_void,
+    /// Held while the keyboard is in use, so our programs take turns.
+    _turn: Option<std::fs::File>,
+}
 
 impl Drop for Device {
     fn drop(&mut self) {
         // Sole owner of a non-null handle from hid_open_path.
-        unsafe { crate::hid_close(self.0) }
+        unsafe { crate::hid_close(self.ptr) }
     }
 }
 
 impl Device {
     pub fn open(board: &Board) -> Result<Self> {
-        Self::open_usb(&board.usb)
+        // A message on the screen takes up to about 12 seconds.
+        let turn = take_turn(&state_dir()?.join("if68.lock"), Duration::from_secs(15))?;
+        Self::open_usb(&board.usb, Some(turn))
     }
 
-    fn open_usb(usb: &Usb) -> Result<Self> {
+    fn open_usb(usb: &Usb, turn: Option<std::fs::File>) -> Result<Self> {
         let found: (String, PathBuf) = find(usb)?;
         let path = CString::new(found.0.as_bytes())?;
         // The path remains NUL-terminated for the duration of the call.
@@ -154,7 +160,7 @@ impl Device {
                 found.0, usb.name
             )));
         }
-        let dev = Self(ptr);
+        let dev = Self { ptr, _turn: turn };
         if find(usb)? != found {
             return Err(Error::other("Device changed during open"));
         }
@@ -164,7 +170,7 @@ impl Device {
     fn next<const N: usize>(&self, wait: Duration) -> Result<Option<[u8; N]>> {
         let mut out = [0; N];
         // Handle stays open and the buffer spans the full transfer.
-        let got = unsafe { hid_read_timeout(self.0, out.as_mut_ptr(), N, wait.as_millis() as c_int) };
+        let got = unsafe { hid_read_timeout(self.ptr, out.as_mut_ptr(), N, wait.as_millis() as c_int) };
         match got {
             0 => Ok(None),
             n if n == N as c_int => Ok(Some(out)),
@@ -206,7 +212,7 @@ impl Device {
         // The report ID, which is 0, comes first.
         let request = [&[0], &bytes[..]].concat();
         // Handle stays open and the buffer spans the full transfer.
-        if unsafe { hid_write(self.0, request.as_ptr(), N + 1) } != N as c_int + 1 {
+        if unsafe { hid_write(self.ptr, request.as_ptr(), N + 1) } != N as c_int + 1 {
             return Err(Error::other("Sending the request failed"));
         }
         let end = Instant::now() + wait;
@@ -231,7 +237,8 @@ impl Lcd {
         if find(&LCD).is_err() {
             return Ok(None);
         }
-        Device::open_usb(&LCD).map(|dev| Some(Self(dev)))
+        // Whoever opens this holds the keyboard already.
+        Device::open_usb(&LCD, None).map(|dev| Some(Self(dev)))
     }
 }
 
