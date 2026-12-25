@@ -637,6 +637,7 @@ mod tests {
             (KEY, 0x7e0a),       // reset
             (KEY, 0x7e14),
             (KEY, 0x7e15),
+            (KEY, 0x7e16),
             (KEY, 0x5222),
         ] {
             let mut dev = sim();

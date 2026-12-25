@@ -48,7 +48,7 @@ with evidence, distinguishing vendor code from actual wired observations.
   the typing layers, Enter and Fn locked. They also approved experiments with
   the screen, at their own risk, but not flashing. The owner runs live writes.
   Never send VIA 0a (EEPROM reset), 0b (bootloader), 06 or 10 (resets), and never
-  assign its LVGL_BOOT, RESET_BOOT or U_EE_CLR keys.
+  assign its LVGL_BOOT, RESET_BOOT, LVGL_OPEN or U_EE_CLR keys.
 - IF68 screen (src/screen.rs): aa e2 (ask) and aa e0 (open) worked live on
   2026-12-24. aa 10, 17 and 11 set its clock, which passed live too. The owner allowed
   replacing its pictures and GIFs without a backup on 2026-12-24, and does not

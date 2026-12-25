@@ -22,6 +22,8 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
    is seen only on the picture page (Fn+O). No request to switch pages is known.
    The keycodes Screen picture and Screen home can go on one key each.
 
+3. Live content on the GIF page, see "Found on the web" below.
+
 Parked by the owner on 2026-12-24, do not start: the app rename (KeebPastel was
 suggested), and after it an RPM.
 
@@ -65,3 +67,23 @@ Request indexes below count the leading report id, so [1]=aa.
 - GIF files are QGIF, made by a wasm encoder in the web tool. 2 GIF slots, 5
   picture slots. There is no known way to back them up.
 - The owner accepts the risk of screen experiments. Never its firmware or boot keys.
+
+## Found on the web, 2026-12-24. Other boards, not tried on the IF68
+RDMCTMZT makes the board, and its screen is in several Epomaker boards too.
+- https://github.com/wyattades/keyscreen (QK108): PROTOCOL.md and LOG.md. No license,
+  so use the facts and do not copy its code. https://github.com/guysoft/rt82display (RT82)
+  and https://github.com/rdmctmzt/keyboard-docs (the maker's own docs).
+- The screen leaves USB after about 4 s without a command. `1c` keeps it.
+- Up to 4 or more data reports in flight: about 55 KB/s instead of 18.
+- `18` ignores its count and erases all blocks of the slot table. If `1d` does the
+  same, that is why other pictures turned white.
+- GIF page: changing the slot table between `10` and `11`, then `1a`, swaps what plays
+  in 140 ms without a download page. Frames added to a playing file show in 0.4 s.
+- QGIF is documented there: 4x4 tiles of 8 bytes, two RGB565 colors and 2-bit indices.
+- It freezes on: `18` outside a session, `14` at an address other than 0, an erase of
+  more than about 5 s, two programs at once, many `1b` to `1a` in a row (every 2.5 s).
+  On the QK108 also `19` inside `1b`. Cure: unplug USB and switch the battery off for
+  10 s.
+- Chips: the RT82 keyboard has an Eastsoft ES32 (FS026). The screen chip is not
+  known. Its bootloader is a700:0002 "X-Loader", with no public tool or protocol,
+  and no known way to read the firmware out over USB.

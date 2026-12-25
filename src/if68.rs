@@ -50,7 +50,9 @@ pub const IF68: Board = Board {
     // U, which sends a plain U there.
     spare: (1, 7),
     reset: 0x7e0a,
-    never: &[0x7e14, 0x7e15],
+    // Screen restart is said to be harmless, but on the related RT82 the names
+    // are off by one there, and it starts the bootloader.
+    never: &[0x7e14, 0x7e15, 0x7e16],
     // Up to Screen restart as in Yunzii's file. Capitals are not to be assigned.
     // The other seven are not in the file. Their names are what the manual says
     // about the keys that held them in the first read, on 2026-12-24.
