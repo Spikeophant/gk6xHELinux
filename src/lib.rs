@@ -7,6 +7,7 @@ pub mod if68;
 pub mod keymap;
 pub mod layout;
 pub mod live;
+pub mod live_alert;
 pub mod live_debounce;
 pub mod live_keymap;
 pub mod live_macro;
@@ -103,7 +104,8 @@ unsafe extern "C" {
     fn hid_get_feature_report(dev: *mut c_void, buf: *mut u8, len: usize) -> c_int;
 }
 
-pub struct Device(*mut c_void);
+/// The file is a lock, so our programs take turns.
+pub struct Device(*mut c_void, #[allow(dead_code)] fs::File);
 impl Drop for Device {
     fn drop(&mut self) {
         // Sole owner of a non-null handle from hid_open_path.
@@ -131,13 +133,14 @@ fn packet(header: [u8; 5]) -> Result<[u8; 65]> {
 
 impl Device {
     pub fn open(found: &(String, PathBuf)) -> Result<Self> {
+        let turn = take_turn(&state_dir()?.join("gk68.lock"), Duration::from_secs(5))?;
         let path = CString::new(found.0.as_bytes())?;
         // The path remains NUL-terminated for the duration of the call.
         let ptr = unsafe { hid_open_path(path.as_ptr()) };
         if ptr.is_null() {
             return Err(io::Error::other("Cannot open hidraw, check uaccess"));
         }
-        let dev = Self(ptr);
+        let dev = Self(ptr, turn);
         if &discover()? != found {
             return Err(io::Error::other("Device changed during open"));
         }
@@ -310,6 +313,16 @@ pub fn claim_screen() -> Result<fs::File> {
 /// The same for programs that go on lighting a Semitek keyboard.
 pub fn claim_lights() -> Result<fs::File> {
     claim(&state_dir()?.join("semitek.page"))
+}
+
+/// The same for programs that show messages with the lighting of the GK68.
+pub fn claim_alerts() -> Result<fs::File> {
+    claim(&state_dir()?.join("gk68.page"))
+}
+
+/// Where the lighting from before an alert is kept until it is back.
+pub fn alert_file() -> Result<PathBuf> {
+    Ok(state_dir()?.join("gk68-alert.json"))
 }
 
 fn claim(path: &std::path::Path) -> Result<fs::File> {

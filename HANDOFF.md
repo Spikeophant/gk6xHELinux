@@ -64,7 +64,9 @@ Read AGENTS.md first (rules), then PROTOCOL.md. Live writes need a yes for each 
 One service for every board that has something to show: the IF68 page as now, live
 lighting on the GK64, for example with music. The GK68 cannot do live lighting: it ignored
 0f on 2026-12-25, and the vendor's own check says it is not supported, see PROTOCOL.md.
-What it can do is change its stored effect (07) for a message and change it back.
+Instead `gk68-notify alert APP...` turns it green for a message and then puts the stored
+effect (07) back. The owner tested it live on 2026-12-25 and it works.
+`gk68-notify alert-test --write` shows it for 5 s. Every program of ours now takes turns on the GK68 through gk68.lock.
 
 ## Next
 1. The owner tries the Set screen clock button. The command `if68-clock --write`

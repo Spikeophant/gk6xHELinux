@@ -1,4 +1,5 @@
-//! Shows messages on the screen of the Yunzii IF68, and lights the GK64.
+//! Shows messages on the screen of the Yunzii IF68, and with the lights of the GK64 and GK68.
+mod alert;
 mod card;
 mod lights;
 mod music;
@@ -136,6 +137,35 @@ fn main() -> io::Result<()> {
             let _ = busctl.wait();
             if lost { Err(Error::other("busctl ended, so no messages can be seen")) } else { Ok(()) }
         }
+        ["alert", ref apps @ ..] if !apps.is_empty() && apps.iter().all(|app| !app.starts_with('-')) => {
+            let _only = gk68::claim_alerts()?;
+            let mut board = alert::Gk68::new()?;
+            // SIGHUP, SIGINT and SIGTERM. The handler only stores to an atomic.
+            for number in [1, 2, 15] {
+                unsafe { signal(number, stop as extern "C" fn(c_int) as usize) };
+            }
+            let (mut busctl, messages) = watch::listen(Some)?;
+            println!("The GK68 turns green for messages of {}. Ctrl+C ends this.", apps.join(", "));
+            let mut alerts = alert::Alerts::new(apps, messages);
+            while !STOP.load(Ordering::Relaxed) && !alerts.over() {
+                alerts.step(&mut board, std::time::Instant::now(), &mut io::stdout());
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            // Ctrl+C reaches busctl too, so it may be gone first.
+            let lost = !STOP.load(Ordering::Relaxed);
+            let _ = busctl.kill();
+            let _ = busctl.wait();
+            alert::leave(&mut board, std::thread::sleep, &mut io::stdout())?;
+            if lost { Err(Error::other("busctl ended, so no messages can be seen")) } else { Ok(()) }
+        }
+        ["alert-test", "--write"] => {
+            let _only = gk68::claim_alerts()?;
+            // Ctrl+C does not leave it green. This takes a few seconds only.
+            finish_what_is_started();
+            alert::test(&mut alert::Gk68::new()?, std::thread::sleep, &mut io::stdout())?;
+            println!("The lighting from before is back and verified.");
+            Ok(())
+        }
         ["names"] => {
             println!("Names of apps that notify, for watch. Ctrl+C ends this.");
             let (_busctl, messages) = watch::listen(Event::message)?;
@@ -150,8 +180,9 @@ fn main() -> io::Result<()> {
             let size = Size { width: 200, height: 480 };
             save(file, size, &page::sample(&mut fonts(), &message(app, title, body), size)?)
         }
-        _ => Err(Error::other(
-            "Usage: gk68-notify page [APP...] | watch [APP...] | lights [THEME_FILE] [--keys LAYER_FILE] [--music] | names | send APP TITLE BODY | preview NEW_FILE.ppm APP TITLE BODY | preview-page NEW_FILE.ppm APP TITLE BODY",
-        )),
+        _ => Err(Error::other(format!(
+            "Usage: gk68-notify page [APP...] | watch [APP...] | lights [THEME_FILE] [--keys LAYER_FILE] [--music] | {} | names | send APP TITLE BODY | preview NEW_FILE.ppm APP TITLE BODY | preview-page NEW_FILE.ppm APP TITLE BODY",
+            alert::USAGE
+        ))),
     }
 }

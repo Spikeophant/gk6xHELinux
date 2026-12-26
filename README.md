@@ -191,6 +191,24 @@ systemctl --user daemon-reload
 systemctl --user enable --now gk68-notify
 ```
 
+### Message alerts on the GK68 HE
+
+```fish
+gk68-notify names
+gk68-notify alert-test --write
+gk68-notify alert 'Example' 'Another app'
+```
+
+`names` prints the names of apps as they notify. `alert-test` turns the keyboard green
+for 5 seconds and puts the lighting back. `alert` turns it green when one of the named apps
+sends a message, until all of them are dismissed or closed, or after 15 minutes. Then the
+lighting from before is back. At least one app must be named. More messages meanwhile change nothing,
+and two alerts begin at least 30 seconds apart, since each one changes the stored lighting
+twice and it is not known if that wears the memory. If the lighting is off, it stays off. If you change the
+lighting during an alert, your change stays. The lighting from before is kept in
+`~/.local/state/gk68/gk68-alert.json` meanwhile. If the keyboard was unplugged or the
+program was killed, the next start puts it back.
+
 ### GK64 (Semitek, 1ea7:0907)
 
 With the GK64 plugged in, use the window to put keys, Fn combos, macros and a theme on layer 3, and to
