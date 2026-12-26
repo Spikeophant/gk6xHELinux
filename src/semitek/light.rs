@@ -8,7 +8,7 @@ use crate::{Page, Result, hex};
 use std::io::{Error, Write as Out};
 use std::time::{Duration, Instant};
 
-/// the owner's GK64, model and firmware. Others are added once one was seen.
+/// The owner's GK64, model and firmware. Others are added once one was seen.
 const KNOWN: &[(u32, u32)] = &[(656801801, 0x90206410)];
 
 pub const LIGHTS: usize = 132;

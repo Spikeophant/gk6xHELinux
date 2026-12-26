@@ -19,9 +19,15 @@ with evidence, distinguishing vendor code from actual wired observations.
   - The first live write of a new opcode goes to an unused layer or slot, or
     the smallest change possible, and is undone.
   - The handoff names the new opcode, what it can change and what is unknown.
-- The owner runs live writes. Agents do not, and may only run reads. Exception from
-  the owner, 2026-12-25: agents may run the checked write commands on the Semitek GK64
-  while the owner keeps their hands off it. Say so before each run.
+- Agents may run our checked write commands on any supported board, since 2026-12-25, once
+  the person at that board confirms the run. The reason: someone typing on a board while it
+  is being written could break it, and that goes for every contributor. So a yes means hands
+  off that board until the agent says it is done. Ask with the board, the exact command,
+  what it changes and how it is undone, and ask them to use another keyboard meanwhile. If
+  the yes was typed on that board, start with a 5 s wait. Say when it is done. One yes is for
+  one run. On the owner's Semitek GK64 the older rule stays: say so before each run, while
+  the owner keeps their hands off it. A phrase that confirms the typing layers is typed by
+  that person, never by an agent. Agents do not flash, and the never list below still holds.
 - Never flash, enter bootloader, reset, erase, pair, calibrate (1c, 1e), probe
   unknown opcodes or replay browser initialization. No raw command console.
 - Write values come from typed arguments, choices from the GUI's fixed action
@@ -48,12 +54,12 @@ with evidence, distinguishing vendor code from actual wired observations.
   src/live_via.rs. Approved by the owner on 2026-12-24 for lighting, keys and the
   knob under the GK68 rules: backup, full read back, undo, a typed phrase for
   the typing layers, Enter and Fn locked. They also approved experiments with
-  the screen, at their own risk, but not flashing. The owner runs live writes.
+  the screen, at their own risk, but not flashing. Live writes as above.
   Never send VIA 0a (EEPROM reset), 0b (bootloader), 06 or 10 (resets), and never
   assign its LVGL_BOOT, RESET_BOOT, LVGL_OPEN or U_EE_CLR keys.
 - Keyhive UT47.2 (src/ut472.rs): the owner approved key and lighting writes on 2026-12-25,
   under the IF68 rules and through src/live_via.rs. Shift/Enter and both layer keys are
-  locked. The owner runs live writes, ut472-test first. Never assign 5c00 (bootloader) or
+  locked. Live writes as above, ut472-test first. Never assign 5c00 (bootloader) or
   5cda to 5cdf (the EEPROM reset is there) in its old numbering.
 - Only keyboards that can be programmed are supported, as the owner decided on 2026-12-25. No
   remapping on the computer instead.
@@ -61,7 +67,8 @@ with evidence, distinguishing vendor code from actual wired observations.
   not send it anything more. The owner wants to flash it, first with SonixQMK and VIA, maybe
   later with firmware of our own (2026-12-25). It is a spare, used by cable only. This is
   an exception to "never flash" for this one board. Agents only build and check files.
-  The owner runs each flash, after a tested way back to stock 1.08 is written down.
+  The owner runs each flash, and dropped the condition of a tested way back that
+  day, since it is a spare that can be opened.
 - IF68 screen (src/screen.rs): aa e2 (ask) and aa e0 (open) worked live on
   2026-12-24. aa 10, 17 and 11 set its clock, which passed live too. The owner allowed
   replacing its pictures and GIFs without a backup on 2026-12-24, and does not
@@ -87,7 +94,7 @@ with evidence, distinguishing vendor code from actual wired observations.
   Never send 04 02 or 04 04, they clear counters. Key press packets (15, 18) are never
   shown. The owner approved on 2026-12-25 writing the saved
   layers of the GK64 without a backup, since no way to read them is known. The
-  other rules still apply: the owner runs live writes, typed frames only, exact model
+  other rules still apply: live writes as above, typed frames only, exact model
   and firmware, Enter and Fn locked. Try the driver layer first. Never send 03, it
   restarts the keyboard, also into its bootloader. Do not copy GK6X's Build/Data,
   it is proprietary.
@@ -100,6 +107,8 @@ with evidence, distinguishing vendor code from actual wired observations.
   backup coverage and recovery for the affected state.
 - Test offline first with cargo test --locked. Keep live tests separate. Close
   other configurators during captures. No concurrent device requests.
+- Files in git say "the owner", never a name. No emails, machine names, home paths or
+  personal circumstances either. That goes for docs, comments, fixtures and commit messages.
 - Review and stage changes. The owner authors commits. The library holds
   everything that touches the keyboard. The CLI and gui/ (iced) are front ends
   that only call its checked functions. Keep raw sending private to it. Use the

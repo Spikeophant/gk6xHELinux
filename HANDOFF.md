@@ -1,6 +1,6 @@
 # Handoff, 2026-12-24
 
-Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
+Read AGENTS.md first (rules), then PROTOCOL.md. Live writes need a yes for each run, and hands off that board.
 
 ## State
 - GK68: feature complete and working. Macros are parked, the board ignored them.
@@ -46,9 +46,12 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
 - Keychron K6 with white lights (05ac:024f, SN32F260): stock firmware 1.08 has no setup protocol
   that we found. SonixQMK with VIA was built on 2026-12-25 and fits, see PROTOCOL.md. The file,
   its keymap and the container recipe are in ~/.local/state/gk68/k6-qmk. It has not run on
-  any keyboard. The flasher is built there too. Next: the owner starts the boot loader with it
-  (-r hfd) and reads the checksum (-i), which should be fd02 for stock. Then find the boot
-  pin and write down the way back. Only then does the owner flash. Nothing flashed yet.
+  any keyboard. The flasher is built there too. The board's checksum
+  matches our stock file with default settings (9122, live on 2026-12-25). The owner
+  tried k6-full.bin on 2026-12-25: the tool stopped at CS1 to CS0, before writing any firmware.
+  After a replug the board is not on USB and shows a red light, so stock was probably erased.
+  Next: find the boot pin with a resistor (see PROTOCOL.md), then sonixflasher -v 0c45/7010 -i,
+  and with CS0 flash k6-full.bin with -k and without -r. Only the owner flashes.
 - Keyhive UT47.2 (a103:0472, QMK/VIA, src/ut472.rs): `ut472-read` works live since 2026-12-25.
   VIA 9, stock keys. Its special keys are numbered as in QMK 0.13 to 0.17 with VIA_ENABLE, see
   `modern` in src/via.rs. The owner ran `ut472-test --write` three times on 2026-12-25: the
@@ -60,7 +63,8 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
 ## Ideas from the owner, 2026-12-25
 One service for every board that has something to show: the IF68 page as now, live
 lighting on the GK64 and GK68, for example with music. On the GK68 that needs 0f
-(sendSyncColor), which was never sent and whose color layout is not traced.
+(sendSyncColor), which was never sent. Its layout was traced on 2026-12-25, see PROTOCOL.md.
+Next: a test that lights one key for a few seconds, then finds which point is which key.
 
 ## Next
 1. The owner tries the Set screen clock button. The command `if68-clock --write`

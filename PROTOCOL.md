@@ -246,7 +246,7 @@ class defines 30 as OLED bootloader entry. Never send these.
 ### Custom picture write
 
 Source: _setLightPic and setLightPic in the v4 common driver. On 2026-12-23
-the owner ran theme-set with the CyberPastel theme and reported that it works on
+The owner ran theme-set with the CyberPastel theme and reported that it works on
 the keyboard. Seven requests, each with the byte 7 checksum and no reply:
 
 0c slot ff page length last 00 checksum, then 56 data bytes.
@@ -385,7 +385,12 @@ driver does not define these opcodes.
 | 0f 01 page 38 last 00 00 | sendSyncColor. 56 data bytes from byte 8, last is 1 on the final page |
 
 All three use the byte 7 checksum. sendSyncColor adds no delay and reads
-no reply. The layout of its color data was not traced. With 14 on, the app
+no reply. Its color data is a picture of 21 columns by 6 rows (setRank(21,6),
+updateOutputs), R G B for each point, left to right and then down: 378 bytes, so
+seven pages, the last with 42 bytes. Byte 3 says 56 on that one too. The app
+draws every 30 ms and skips a turn while it is still sending. It uses the same
+size for every such keyboard, so which point lights which key of the GK68 is
+not known, nor what ends it. With 14 on, the app
 drives lighting through Windows Dynamic Lighting. None of the three HID
 interfaces seen on Linux has a LampArray (usage page 59) descriptor.
 
@@ -799,16 +804,38 @@ For flashing it, from sources only, nothing tried:
   holding Esc. Built, not tried.
 - By the manual (12.4.2) the chip checks P3.5 before it runs user code, so that should work
   whatever was flashed. Where P3.5 is on the K6 board is not known yet.
+  It is pin 25 of the LQFP48 package. Under the spacebar of the owner's board are six unlabeled
+  pads: two vertical, and a row of four that starts with a square one. The RGB K6 differs: a
+  guide's photo bridges a single pad and the end of its row of four, not its vertical pair. So
+  find BOOT with about 1 kOhm from the USB shell to one pad at a time while plugging in, until
+  0c45:7010 shows up. Never bridge pads directly before they are known.
 - Stock's jump to the boot loader (0x1fff0009, at 0xf8) follows that comparison directly. It
   first clears 256 bytes of USB memory (0x4005c040 window), no flash.
 - k6-full.bin is the start program, via_white (26904 bytes, 1768 free), ff for the settings,
   and stock's last word aaaa5555, 30720 bytes in all. Written at offset 0 with -k, the tool
   checks the sum of the whole chip: 788d. What that last word does is not known.
-- sonixflasher 3.1.0 (e6ba5db): -i reads the chip and a checksum of its flash without
-  writing. By its own sum the stock file gives fd02, so -i may show whether that is
-  what is in the board. Without -j, offset 0 becomes 0x200 on this chip, unless -k is given.
-  So stock needs -k. With another offset it checks only the last 4 bytes. It may pad the
-  file it is given, so give it a copy.
+- Live on 2026-12-25, run by the owner: sonixflasher 3.1.0 (e6ba5db) with -v 05ac/024f -i -r hfd
+  started the boot loader and read SN32F26X, 30 KB, CS1, checksum 9122. It answered as
+  05ac:024f in the same run. Nothing was written to flash.
+- 9122 is what stock gives after its factory reset. The routine at 0x2da0 copies the defaults
+  at 0x6000 to the settings at 0x6200 (512 bytes) and clears 256 bytes at 0x6400. The file
+  as published gives fd02, with that applied 9122. The sum is the 16-bit words of all 30 KB,
+  as in stock's own check at 0x52d0. So the file is very likely what is in the board. Changed
+  settings change the sum. ~/.local/state/gk68/k6-qmk/stock-to-flash.bin has it applied.
+- CS1 means the flash cannot be read out. By the manual (11.8.1), going to CS0 erases all
+  of it, and the tool does that before the first write. So the first flash is one way
+  for the original, and going back uses that file.
+- Without -j, offset 0 becomes 0x200 on this chip, unless -k is given. So stock and
+  k6-full.bin need -k. With another offset only the last 4 bytes are checked.
+  The tool may pad the file it is given.
+- To flash: sonixflasher -v 05ac/024f -r hfd -k -f k6-full.bin. If it stops halfway, leave the
+  cable in and run it again without -r hfd, as 05ac/024f or 0c45/7010, whichever lsusb shows.
+  Back to stock: hold Backspace while plugging in, then -v 0c45/7010 -k -f stock-to-flash.bin.
+  The new firmware is 3434:fe0a.
+- Tried once by the owner on 2026-12-25: the tool sent CS1 to CS0, waited about 0.5 s for the answer,
+  gave up and sent no firmware. The loader then answered nothing (-i timed out five times).
+  After a replug nothing showed up on USB, so an empty chip does not seem to start its
+  loader by itself here. On a board with CS1, expect to need the boot pin after that step.
 
 The rest is not from this board. Sources: "Game Keyboard Communication Protocol", a
 translated document attached to OpenRGB issue 1790 and said to be from Keychron, recordings
