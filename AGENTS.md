@@ -55,6 +55,9 @@ with evidence, distinguishing vendor code from actual wired observations.
   under the IF68 rules and through src/live_via.rs. Shift/Enter and both layer keys are
   locked. The owner runs live writes, ut472-test first. Never assign 5c00 (bootloader) or
   5cda to 5cdf (the EEPROM reset is there) in its old numbering.
+- Only keyboards that can be programmed are supported, as the owner decided on 2026-12-25. No
+  remapping on the computer instead. The Keychron K6 with white lights is out for that
+  reason: do not send it anything more. PROTOCOL.md has what was found.
 - IF68 screen (src/screen.rs): aa e2 (ask) and aa e0 (open) worked live on
   2026-12-24. aa 10, 17 and 11 set its clock, which passed live too. The owner allowed
   replacing its pictures and GIFs without a backup on 2026-12-24, and does not

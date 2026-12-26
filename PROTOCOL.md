@@ -754,3 +754,36 @@ has it from VIA 11 on (0.19). 11 says 4 layers, and 12 reads them, 4 rows of 12.
 - By that code a rainbow ignores a new hue and breathing a new brightness, and while the
   light is off only a second 81 sets the effect. So color is set while it shows solid (1).
 - The speed is not in the 32 bits that are stored with the rest, so we never change it.
+
+## Keychron K6, stock firmware (05ac:024f)
+
+Seen on 2026-12-25: product "Keychron K6", bcdDevice 0108, no VIA interface. Interface 00
+is the keyboard and also has a 64-byte feature report without an ID.
+
+Tried on that one, which its owner believes has the white backlight: 04 05 and 04 02 were
+sent in three runs. The keyboard took them, but every read of the answer had 0 bytes, for 2 s.
+So this firmware seems not to have the protocol. It stayed connected. Nothing else was
+sent. Keychron's updater files (looked at, never run) name the chips: SN32F260 for white,
+file "K6-white-V1.08_200403", and SN32F240B for RGB, V1.12. This board's bcdDevice 0108 fits
+the white one. The firmware inside is encrypted and was not opened. The document's
+protocol was only seen on RGB boards. SonixQMK has a port for the white K6
+(keyboards/keychron/k6/white, SN32F260). It would have to be flashed, which we never do.
+By the SN32F260 manual (1.7): 32 KB of flash, of which 2 KB are its boot loader, and 2 KB of
+RAM. With P3.5 low at power on it stays in the boot loader. The port has no VIA keymap.
+
+The rest is not from this board. Sources: "Game Keyboard Communication Protocol", a
+translated document attached to OpenRGB issue 1790 and said to be from Keychron, recordings
+of a K3 v2 in the same issue, and OpenRGB's KeychronKeyboardController (GPL, facts only).
+
+- A command is 04 CMD, with the number of 64-byte pages at bytes 8 and 9. The answer is the
+  same with 01 at byte 3. The pages follow, 10 ms apart. 04 02 ends it, and its answer has
+  a checksum at bytes 4 to 7.
+- Reads: 05 information (2 pages), 10 keys, 12 lighting, 14 macros, 16 game mode.
+- Writes: 11 keys, 13 lighting, 15 macros, 17 game mode, 18 and 19 customization on and off,
+  f0 start the effect, f1 to f3 live lighting. ab is a challenge for the checksum.
+- The recordings show 19, ab, 13, 02 and f0 with these answers. They show no reads.
+- Recorded lighting: 18 pages. 20 effects of 16 bytes, which are mode, R, G, B, 0 0 0 0,
+  full color, brightness, speed, direction, 0 0, aa 55. Then 9 pages with 80 R G B for each
+  key, and one with the active effect. This differs from the document.
+- The issue says the software for another keyboard broke the K3's light key until a
+  factory reset with Fn+Z+J.

@@ -43,6 +43,8 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   the phrase and Undo work (the owner, 2026-12-25). src/semitek/layer.rs remembers what was stored, for all front ends. It forgets
   before the first erase, and stays empty if undoing fails too. It does not tell two GK64s
   apart, and does not notice changes by other software. Next: the 40% and the Keychron over VIA.
+- Keychron K6 with white lights (05ac:024f): not supported, it cannot be programmed over USB
+  as far as we found. Its code was removed. PROTOCOL.md has the format for RGB ones, untested.
 - Keyhive UT47.2 (a103:0472, QMK/VIA, src/ut472.rs): `ut472-read` works live since 2026-12-25.
   VIA 9, stock keys. Its special keys are numbered as in QMK 0.13 to 0.17 with VIA_ENABLE, see
   `modern` in src/via.rs. The owner ran `ut472-test --write` three times on 2026-12-25: the
