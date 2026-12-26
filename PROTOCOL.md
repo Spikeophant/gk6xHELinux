@@ -780,8 +780,9 @@ For flashing it, from sources only, nothing tried:
   the optical one says 0109. The copy is third party, not from Keychron. A copy is in
   ~/.local/state/gk68/k6-stock, never in git.
 - SonixFlasherC flashes this family on Linux. The chip's boot loader is 0c45:7010. The tool
-  can ask stock firmware to start it with 5aa555aa cc3300ff on the feature report. So never
-  send that by accident.
+  can ask stock firmware to start it with two words on the feature report. This stock file
+  compares them with 5a8942aa cc6271ff, which the tool calls hfd, and not with its default
+  5aa555aa cc3300ff (sonix). So never send either by accident.
 - Source: branch sn32_master of SonixQMK/qmk_firmware (917a76c), keychron/k6/white/ansi. Its
   own via keymap does not compile, since it wants colored lights. A copy, via_white, answers
   VIA's rgblight commands for brightness, effect and speed from the LED matrix, with color as
@@ -793,12 +794,16 @@ For flashing it, from sources only, nothing tried:
   boot loader if there is no valid firmware, P3.5 is low, "bldr" is in RAM at 0x20000780, or
   Backspace is held while plugging in. The released file reads P0.13 and drives P2.4, which
   is Backspace in the port's matrix. Our own compile of its source differs from the release.
-- QMK's RESET key and holding Esc leave their note at 0x200007fc. The start program's stack
-  overwrites that, so they probably just restart the keyboard. Backspace does not need them.
+- QMK's own bootloader_jump leaves its note at 0x200007fc, where the start program's stack
+  overwrites it. via_white writes "bldr" at 0x20000780 instead, for the RESET key and for
+  holding Esc. Built, not tried.
 - By the manual (12.4.2) the chip checks P3.5 before it runs user code, so that should work
   whatever was flashed. Where P3.5 is on the K6 board is not known yet.
-- Stock 1.08 contains a jump to the boot loader (0x1fff0009, at 0xf8), taken after comparing
-  two words. That they are the two above has not been checked.
+- Stock's jump to the boot loader (0x1fff0009, at 0xf8) follows that comparison directly. It
+  first clears 256 bytes of USB memory (0x4005c040 window), no flash.
+- k6-full.bin is the start program, via_white (26904 bytes, 1768 free), ff for the settings,
+  and stock's last word aaaa5555, 30720 bytes in all. Written at offset 0 with -k, the tool
+  checks the sum of the whole chip: 788d. What that last word does is not known.
 - sonixflasher 3.1.0 (e6ba5db): -i reads the chip and a checksum of its flash without
   writing. By its own sum the stock file gives fd02, so -i may show whether that is
   what is in the board. Without -j, offset 0 becomes 0x200 on this chip, unless -k is given.

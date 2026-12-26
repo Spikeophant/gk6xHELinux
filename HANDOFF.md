@@ -46,7 +46,8 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
 - Keychron K6 with white lights (05ac:024f, SN32F260): stock firmware 1.08 has no setup protocol
   that we found. SonixQMK with VIA was built on 2026-12-25 and fits, see PROTOCOL.md. The file,
   its keymap and the container recipe are in ~/.local/state/gk68/k6-qmk. It has not run on
-  any keyboard. Next: build the flasher, read the board's checksum with it, find the boot
+  any keyboard. The flasher is built there too. Next: the owner starts the boot loader with it
+  (-r hfd) and reads the checksum (-i), which should be fd02 for stock. Then find the boot
   pin and write down the way back. Only then does the owner flash. Nothing flashed yet.
 - Keyhive UT47.2 (a103:0472, QMK/VIA, src/ut472.rs): `ut472-read` works live since 2026-12-25.
   VIA 9, stock keys. Its special keys are numbered as in QMK 0.13 to 0.17 with VIA_ENABLE, see
