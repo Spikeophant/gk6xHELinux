@@ -56,8 +56,12 @@ with evidence, distinguishing vendor code from actual wired observations.
   locked. The owner runs live writes, ut472-test first. Never assign 5c00 (bootloader) or
   5cda to 5cdf (the EEPROM reset is there) in its old numbering.
 - Only keyboards that can be programmed are supported, as the owner decided on 2026-12-25. No
-  remapping on the computer instead. The Keychron K6 with white lights is out for that
-  reason: do not send it anything more. PROTOCOL.md has what was found.
+  remapping on the computer instead.
+- Keychron K6 with white lights (SN32F260): its stock firmware cannot be programmed, so do
+  not send it anything more. The owner wants to flash it, first with SonixQMK and VIA, maybe
+  later with firmware of our own (2026-12-25). It is a spare, used by cable only. This is
+  an exception to "never flash" for this one board. Agents only build and check files.
+  The owner runs each flash, after a tested way back to stock 1.08 is written down.
 - IF68 screen (src/screen.rs): aa e2 (ask) and aa e0 (open) worked live on
   2026-12-24. aa 10, 17 and 11 set its clock, which passed live too. The owner allowed
   replacing its pictures and GIFs without a backup on 2026-12-24, and does not

@@ -767,9 +767,43 @@ sent. Keychron's updater files (looked at, never run) name the chips: SN32F260 f
 file "K6-white-V1.08_200403", and SN32F240B for RGB, V1.12. This board's bcdDevice 0108 fits
 the white one. The firmware inside is encrypted and was not opened. The document's
 protocol was only seen on RGB boards. SonixQMK has a port for the white K6
-(keyboards/keychron/k6/white, SN32F260). It would have to be flashed, which we never do.
+(keyboards/keychron/k6/white, SN32F260). Not flashed yet.
 By the SN32F260 manual (1.7): 32 KB of flash, of which 2 KB are its boot loader, and 2 KB of
-RAM. With P3.5 low at power on it stays in the boot loader. The port has no VIA keymap.
+RAM. With P3.5 low at power on it stays in the boot loader. The port's branch
+sn32_master has a VIA keymap for it.
+
+For flashing it, from sources only, nothing tried:
+
+- Stock 1.08 without encryption: Keychron_K6_White_v1.0_260.bin of SonixQMK's
+  Mechanical-Keyboard-Database, 30720 bytes, sha256 starts with a314d581cf054973. It has
+  "Keychron K6", 05ac:024f and 0108 inside, like this board. The hot-swap file is the same,
+  the optical one says 0109. The copy is third party, not from Keychron. A copy is in
+  ~/.local/state/gk68/k6-stock, never in git.
+- SonixFlasherC flashes this family on Linux. The chip's boot loader is 0c45:7010. The tool
+  can ask stock firmware to start it with 5aa555aa cc3300ff on the feature report. So never
+  send that by accident.
+- Source: branch sn32_master of SonixQMK/qmk_firmware (917a76c), keychron/k6/white/ansi. Its
+  own via keymap does not compile, since it wants colored lights. A copy, via_white, answers
+  VIA's rgblight commands for brightness, effect and speed from the LED matrix, with color as
+  0. It built offline on 2026-12-25 with Debian's arm-none-eabi-gcc 12.2: 26916 bytes from
+  0x200 to 0x6b24. Its emulated EEPROM starts at 0x7200, so 1756 bytes are free. The linker
+  allows up to 0x7800 and would not notice an overlap, so check that for every build.
+- The first 0x200 bytes are for a start program, SonixQMK/sonix-keyboard-bootloader v1.0.0,
+  jumploader-keychron_k6_white.bin (sha256 starts with 45a9d6832e434476). It starts the
+  boot loader if there is no valid firmware, P3.5 is low, "bldr" is in RAM at 0x20000780, or
+  Backspace is held while plugging in. The released file reads P0.13 and drives P2.4, which
+  is Backspace in the port's matrix. Our own compile of its source differs from the release.
+- QMK's RESET key and holding Esc leave their note at 0x200007fc. The start program's stack
+  overwrites that, so they probably just restart the keyboard. Backspace does not need them.
+- By the manual (12.4.2) the chip checks P3.5 before it runs user code, so that should work
+  whatever was flashed. Where P3.5 is on the K6 board is not known yet.
+- Stock 1.08 contains a jump to the boot loader (0x1fff0009, at 0xf8), taken after comparing
+  two words. That they are the two above has not been checked.
+- sonixflasher 3.1.0 (e6ba5db): -i reads the chip and a checksum of its flash without
+  writing. By its own sum the stock file gives fd02, so -i may show whether that is
+  what is in the board. Without -j, offset 0 becomes 0x200 on this chip, unless -k is given.
+  So stock needs -k. With another offset it checks only the last 4 bytes. It may pad the
+  file it is given, so give it a copy.
 
 The rest is not from this board. Sources: "Game Keyboard Communication Protocol", a
 translated document attached to OpenRGB issue 1790 and said to be from Keychron, recordings

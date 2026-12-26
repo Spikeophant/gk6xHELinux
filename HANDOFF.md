@@ -43,8 +43,11 @@ Read AGENTS.md first (rules), then PROTOCOL.md. The owner runs all live writes.
   the phrase and Undo work (the owner, 2026-12-25). src/semitek/layer.rs remembers what was stored, for all front ends. It forgets
   before the first erase, and stays empty if undoing fails too. It does not tell two GK64s
   apart, and does not notice changes by other software. Next: the 40% and the Keychron over VIA.
-- Keychron K6 with white lights (05ac:024f): not supported, it cannot be programmed over USB
-  as far as we found. Its code was removed. PROTOCOL.md has the format for RGB ones, untested.
+- Keychron K6 with white lights (05ac:024f, SN32F260): stock firmware 1.08 has no setup protocol
+  that we found. SonixQMK with VIA was built on 2026-12-25 and fits, see PROTOCOL.md. The file,
+  its keymap and the container recipe are in ~/.local/state/gk68/k6-qmk. It has not run on
+  any keyboard. Next: build the flasher, read the board's checksum with it, find the boot
+  pin and write down the way back. Only then does the owner flash. Nothing flashed yet.
 - Keyhive UT47.2 (a103:0472, QMK/VIA, src/ut472.rs): `ut472-read` works live since 2026-12-25.
   VIA 9, stock keys. Its special keys are numbered as in QMK 0.13 to 0.17 with VIA_ENABLE, see
   `modern` in src/via.rs. The owner ran `ut472-test --write` three times on 2026-12-25: the
