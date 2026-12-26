@@ -376,7 +376,7 @@ its dist/index.-xCgVy8Z.js
 `974330cb9ef6fcaa4060d67f4cab7922e8e4bd347d799c9299fdc6879ad001db`.
 The app was not run. Its device list has 3151:5030 usage ffff:0002 interface
 2, but no model IDs, so support on the GK68 is unverified. The v4 common
-driver does not define these opcodes.
+driver has 0f too (sendSyncColor), but not 14 or 94.
 
 | Request | Vendor meaning |
 | --- | --- |
@@ -396,8 +396,14 @@ interfaces seen on Linux has a LampArray (usage page 59) descriptor.
 
 94 was read once on 2026-12-23 with the yellow Left Alt lit. The reply was
 byte-identical to the request, so off and unsupported cannot be told apart.
-14 and 0f have never been sent. They show that the firmware family has host-driven lighting
-state outside our captures.
+14 has never been sent. 0f was sent on 2026-12-25 with a test that is not kept: 30 pictures
+of seven pages with only the first point lit, twice, while Raindrop ran with 14 not on. Every
+transfer was accepted, the owner saw Raindrop run on unchanged, and all groups of a
+snapshot were equal before and after. The v4 common driver explains it: supportsLightSync
+is true only if byte 11 of the 8f reply is 1, and only by cable. This board has 0 there. So it
+does not support 0f. Check that byte first on any other board of this family. Modes 21
+(screen color) and 22 (music) are listed for this model, but no request that feeds them was
+found in the saved vendor files.
 
 ### Key assignment writes
 

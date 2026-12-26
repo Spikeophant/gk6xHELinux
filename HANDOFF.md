@@ -62,9 +62,9 @@ Read AGENTS.md first (rules), then PROTOCOL.md. Live writes need a yes for each 
 
 ## Ideas from the owner, 2026-12-25
 One service for every board that has something to show: the IF68 page as now, live
-lighting on the GK64 and GK68, for example with music. On the GK68 that needs 0f
-(sendSyncColor), which was never sent. Its layout was traced on 2026-12-25, see PROTOCOL.md.
-Next: a test that lights one key for a few seconds, then finds which point is which key.
+lighting on the GK64, for example with music. The GK68 cannot do live lighting: it ignored
+0f on 2026-12-25, and the vendor's own check says it is not supported, see PROTOCOL.md.
+What it can do is change its stored effect (07) for a message and change it back.
 
 ## Next
 1. The owner tries the Set screen clock button. The command `if68-clock --write`

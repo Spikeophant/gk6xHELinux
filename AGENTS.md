@@ -41,6 +41,7 @@ with evidence, distinguishing vendor code from actual wired observations.
   Fn combos in the Windows and Mac maps. fn-test passed live on 2026-12-24.
   Enter and Fn are never remapped. 65 writes only the
   switch type. switch-set is retired in favor of switch-all.
+  0f (live colors) is ignored by the board and is not sent.
   03, 09 and 11 change one option at a time and passed option-test live on
   2026-12-24. 17 (OS detection) was ignored by the board and is never sent.
   The board has 32 macro slots, not 50. Never write slot 32 or up, it is
